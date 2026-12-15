@@ -1,0 +1,25 @@
+{
+  "geode": "6.1.0",
+  "gd": {
+    "win": "2.2091",
+    "android": "2.2091",
+    "mac": "2.2091",
+    "ios": "2.2091"
+  },
+  "id": "davyys20.auto-decorator",
+  "name": "Auto Decorator",
+  "version": "v1.0.0",
+  "developer": "davyys20",
+  "description": "Decorador automático por estilos, capas, glow y triggers para el editor.",
+  "dependencies": {
+    "geode.node-ids": ">=v1.23.3"
+  },
+  "settings": {
+    "open-menu-keybind": {
+      "type": "keybind",
+      "name": "Abrir Auto Decorator",
+      "description": "Atajo para abrir el panel del decorador en el editor.",
+      "default": "Plus"
+    }
+  }
+}
