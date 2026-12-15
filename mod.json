@@ -2,10 +2,7 @@
   "geode": "6.1.0",
   "gd": {
     "win": "2.2091",
-    "android": "2.2091",
-    "mac": "2.2091",
-    "ios": "2.2091"
-  },
+    },
   "id": "davyys20.auto-decorator",
   "name": "Auto Decorator",
   "version": "v1.0.0",
