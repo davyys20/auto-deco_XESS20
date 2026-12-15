@@ -28,7 +28,7 @@ void DecoratorEngine::placeOrderedTriggers(
 
     if (auto* col1 = static_cast<EffectGameObject*>(editor->createObject(899, { triggerX, baseY }, false))) {
         col1->m_triggerTargetColor = config.primaryColor;
-        col1->m_targetColorID = 101;
+        col1->m_targetGroupID = 101;
         col1->m_duration = 0.25f;
         applyLayering(col1, triggerLayer, ZLayer::T1, 1, true);
         createdObjs->addObject(col1);
@@ -36,7 +36,7 @@ void DecoratorEngine::placeOrderedTriggers(
 
     if (auto* col2 = static_cast<EffectGameObject*>(editor->createObject(899, { triggerX, baseY + 30.f }, false))) {
         col2->m_triggerTargetColor = config.secondaryColor;
-        col2->m_targetColorID = 102;
+        col2->m_targetGroupID = 102;
         col2->m_duration = 0.25f;
         applyLayering(col2, triggerLayer, ZLayer::T1, 2, true);
         createdObjs->addObject(col2);
@@ -45,7 +45,7 @@ void DecoratorEngine::placeOrderedTriggers(
     if (config.useGlow) {
         if (auto* pulse = static_cast<EffectGameObject*>(editor->createObject(1006, { triggerX + 30.f, baseY + 60.f }, false))) {
             pulse->m_triggerTargetColor = config.glowColor;
-            pulse->m_targetColorID = 103;
+            pulse->m_targetGroupID = 103;
             pulse->m_fadeInDuration = 0.1f;
             pulse->m_holdDuration = 0.15f;
             pulse->m_fadeOutDuration = 0.35f;
