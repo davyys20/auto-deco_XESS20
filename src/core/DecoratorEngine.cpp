@@ -9,7 +9,7 @@ void DecoratorEngine::applyLayering(GameObject* obj, int editorLayer, ZLayer zLa
     obj->m_editorLayer = editorLayer;
     obj->m_zLayer = zLayer;
     obj->m_zOrder = zOrder;
-    obj->m_isNoGlow = noGlow;
+    obj->m_hasNoGlow = noGlow;
 }
 
 void DecoratorEngine::placeOrderedTriggers(
