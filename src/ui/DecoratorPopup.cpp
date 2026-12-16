@@ -54,7 +54,6 @@ bool DecoratorPopup::init(EditorUI* ui) {
             ->setAxisReverse(true)
             ->setAxisAlignment(AxisAlignment::End)
             ->setAutoGrowAxis(listSize.height)
-    );
     m_mainLayer->addChild(scroll);
 
     auto* borders = ListBorders::create();
