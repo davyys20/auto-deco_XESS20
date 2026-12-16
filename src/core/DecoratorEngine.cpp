@@ -303,7 +303,6 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
     CCArray* targets = options.decorateWholeLevel ? editor->m_objects : ui->getSelectedObjects();
     if (!targets || targets->count() == 0) return 0;
 
-    // 1. Mapear los colores originales de la plantilla a canales dedicados (201..240)
     std::map<int, int> colorMap;
     int nextChannel = 201;
     ccColor3B bgCol = { 0, 0, 0 };
@@ -329,7 +328,6 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
         }
     }
 
-    // 2. Recoger sólidos, rampas y hazards del layout seleccionado
     std::vector<GameObject*> solidBlocks;
     std::vector<GameObject*> slopes;
     std::vector<GameObject*> hazards;
@@ -363,7 +361,6 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
 
     if (solidBlocks.empty() && slopes.empty() && hazards.empty()) return 0;
 
-    // 3. Agrupar bloques sólidos en islas conectadas (Flood-Fill / BFS)
     struct Island {
         float minX, maxX, minY, maxY;
         std::set<std::pair<int, int>> cells;
@@ -400,7 +397,6 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
             isl.minY = std::min(isl.minY, p.y - 15.f);
             isl.maxY = std::max(isl.maxY, p.y + 15.f);
 
-            // Oscurece el bloque base del layout para que no tape la deco real
             applyLayering(gridMap[cur], options.baseEditorLayer, ZLayer::B2, -15, true);
             if (gridMap[cur]->m_baseColor) gridMap[cur]->m_baseColor->m_colorID = colorMap.count(1) ? colorMap[1] : 201;
 
@@ -419,7 +415,6 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
     auto* createdObjs = CCArray::create();
     int spawnedCount = 0;
 
-    // 4. Estampar y adaptar la estructura real en mosaico sobre cada isla
     float stepX = std::max(60.f, prefab.width * 0.85f);
     float stepY = std::max(60.f, prefab.height * 0.85f);
 
@@ -446,7 +441,6 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
                     float dy = po.dy;
                     CCPoint spawnPos = { tileCX + dx, tileCY + dy };
 
-                    // Recorte inteligente: mantiene objetos dentro de la isla (+24px margen para glows/bordes)
                     if (spawnPos.x < isl.minX - 24.f || spawnPos.x > isl.maxX + 24.f ||
                         spawnPos.y < isl.minY - 24.f || spawnPos.y > isl.maxY + 24.f) {
                         continue;
@@ -478,7 +472,6 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
         }
     }
 
-    // 5. Colorear slopes y hazards del layout con los canales del prefab
     int mainChan = colorMap.count(1) ? colorMap[1] : 201;
     int secChan = colorMap.count(2) ? colorMap[2] : mainChan;
     for (auto* sl : slopes) {
@@ -494,7 +487,6 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
         spawnedCount++;
     }
 
-    // Trigger de BG si el prefab tenía color 1000
     if (options.generateTriggers && hasBg && spawnedCount > 0) {
         float triggerX = std::max(0.f, minX - 30.f);
         if (auto* bg = static_cast<EffectGameObject*>(editor->createObject(899, { triggerX, maxY + 150.f }, false))) {
@@ -912,4 +904,16 @@ int DecoratorEngine::exportTemplateToClipboard(EditorUI* ui) {
             obj->getRotation(),
             obj->getScaleX(),
             obj->getScaleY(),
-            obj->isFlipX() ? 1 :
+            obj->isFlipX() ? 1 : 0,
+            obj->isFlipY() ? 1 : 0,
+            static_cast<int>(obj->m_zLayer),
+            obj->m_zOrder,
+            c1, c2,
+            obj->m_hasNoGlow ? 1 : 0
+        );
+    }
+    out += "=== FIN PLANTILLA ===\n\n";
+
+    geode::utils::clipboard::write(out);
+    return static_cast<int>(decoObjs.size());
+}
