@@ -49,11 +49,13 @@ bool DecoratorPopup::init(EditorUI* ui) {
     scroll->ignoreAnchorPointForPosition(false);
     scroll->setAnchorPoint({ 0.5f, 0.5f });
     scroll->setPosition(listCenter);
+    scroll->m_contentLayer->setLayout(
         ColumnLayout::create()
             ->setGap(4.f)
             ->setAxisReverse(true)
             ->setAxisAlignment(AxisAlignment::End)
             ->setAutoGrowAxis(listSize.height)
+    );
     m_mainLayer->addChild(scroll);
 
     auto* borders = ListBorders::create();
@@ -102,57 +104,4 @@ bool DecoratorPopup::init(EditorUI* ui) {
         addSwatch(p.secondaryColor, 26.f);
         addSwatch(p.glowColor, 38.f);
 
-        auto* nameLbl = CCLabelBMFont::create(fmt::format("{}. {}", i + 1, p.name).c_str(), "bigFont.fnt");
-        nameLbl->setAnchorPoint({ 0.f, 0.5f });
-        nameLbl->setScale(0.32f);
-        nameLbl->limitLabelWidth(135.f, 0.32f, 0.15f);
-        nameLbl->setPosition({ 48.f, 12.f });
-        rowBg->addChild(nameLbl);
-
-        scroll->m_contentLayer->addChild(rowNode);
-    }
-
-    scroll->m_contentLayer->updateLayout();
-    scroll->moveToTop();
-
-    // --- OPCIONES (DERECHA) ---
-    auto addToggle = [&](char const* label, bool initial, float y, std::function<void(bool)> cb) {
-        auto* tog = CCMenuItemExt::createTogglerWithStandardSprites(0.7f, [cb](CCMenuItemToggler* sender) {
-            cb(!sender->isToggled());
-        });
-        tog->toggle(initial);
-        tog->setPosition({ 252.f, y });
-        menu->addChild(tog);
-
-        auto* lbl = CCLabelBMFont::create(label, "bigFont.fnt");
-        lbl->setAnchorPoint({ 0.f, 0.5f });
-        lbl->setScale(0.38f);
-        lbl->setPosition({ 272.f, y });
-        m_mainLayer->addChild(lbl);
-    };
-
-    addToggle("Glow y Blending", m_config.useGlow, 195.f, [this](bool v) { m_config.useGlow = v; });
-    addToggle("Relieve 3D / Bevel", m_config.use3DBevel, 165.f, [this](bool v) { m_config.use3DBevel = v; });
-    addToggle("Triggers (Color/Pulse)", m_config.generateTriggers, 135.f, [this](bool v) { m_config.generateTriggers = v; });
-    addToggle("Todo el Nivel", m_config.decorateWholeLevel, 105.f, [this](bool v) { m_config.decorateWholeLevel = v; });
-
-    // --- BOTÓN DECORAR ---
-    auto* decoSpr = ButtonSprite::create("Decorar", 110, true, "goldFont.fnt", "GJ_button_01.png", 32.f, 0.7f);
-    auto* decoBtn = CCMenuItemExt::createSpriteExtra(decoSpr, [this](CCObject*) {
-        int count = DecoratorEngine::decorate(m_editorUI, m_config);
-        if (count == 0) {
-            FLAlertLayer::create("Auto Decorator", "Selecciona bloques primero o activa 'Todo el Nivel'.", "OK")->show();
-        } else {
-            Notification::create(fmt::format("{} aplicado ({} detalles)", m_config.name, count), NotificationIcon::Success)->show();
-            this->onClose(nullptr);
-        }
-    });
-    decoBtn->setPosition({ winSize.width / 2.f, 28.f });
-    menu->addChild(decoBtn);
-
-    return true;
-}
-
-void DecoratorPopup::updateStyleUI() {
-    m_styleLabel->setString(fmt::format("Estilo: {}", m_config.name).c_str());
-}
+        auto* nameLbl = CCLabelBMFont::create(fmt::format("{}. {}", i + 1, p
