@@ -1,12 +1,26 @@
 #include "DecoratorEngine.hpp"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
+#include <queue>
 #include <set>
+#include <sstream>
 #include <utility>
 
 using namespace geode::prelude;
+
+static std::vector<SavedPrefab> s_prefabs;
+static bool s_prefabsLoaded = false;
+
+static std::filesystem::path getPrefabsFilePath() {
+    auto dir = Mod::get()->getSaveDir();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir / "prefabs_v1.dat";
+}
 
 void DecoratorEngine::applyLayering(GameObject* obj, int editorLayer, ZLayer zLayer, int zOrder, bool noGlow) {
     if (!obj) return;
@@ -53,23 +67,468 @@ static bool isOrthogonalRot(float rotDeg) {
     return (m < 1.f || m > 89.f);
 }
 
+void DecoratorEngine::loadPrefabsIfNeeded() {
+    if (s_prefabsLoaded) return;
+    s_prefabsLoaded = true;
+    s_prefabs.clear();
+
+    auto path = getPrefabsFilePath();
+    std::ifstream in(path);
+    if (!in.is_open()) return;
+
+    std::string line;
+    SavedPrefab current;
+    bool inPrefab = false;
+
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        if (line.rfind("PREFAB|", 0) == 0) {
+            current = SavedPrefab();
+            inPrefab = true;
+            std::stringstream ss(line.substr(7));
+            std::string tok;
+            std::vector<std::string> parts;
+            while (std::getline(ss, tok, '|')) parts.push_back(tok);
+            if (parts.size() >= 12) {
+                current.name = parts[0];
+                current.width = std::stof(parts[1]);
+                current.height = std::stof(parts[2]);
+                current.previewColor1 = { (GLubyte)std::stoi(parts[3]), (GLubyte)std::stoi(parts[4]), (GLubyte)std::stoi(parts[5]) };
+                current.previewColor2 = { (GLubyte)std::stoi(parts[6]), (GLubyte)std::stoi(parts[7]), (GLubyte)std::stoi(parts[8]) };
+                current.previewGlow   = { (GLubyte)std::stoi(parts[9]), (GLubyte)std::stoi(parts[10]), (GLubyte)std::stoi(parts[11]) };
+            }
+        } else if (line.rfind("COL|", 0) == 0 && inPrefab) {
+            std::stringstream ss(line.substr(4));
+            std::string tok;
+            std::vector<std::string> parts;
+            while (std::getline(ss, tok, '|')) parts.push_back(tok);
+            if (parts.size() >= 6) {
+                PrefabColorData c;
+                c.channelID = std::stoi(parts[0]);
+                c.color = { (GLubyte)std::stoi(parts[1]), (GLubyte)std::stoi(parts[2]), (GLubyte)std::stoi(parts[3]) };
+                c.blending = (std::stoi(parts[4]) != 0);
+                c.opacity = std::stof(parts[5]);
+                current.colors.push_back(c);
+            }
+        } else if (line.rfind("OBJ|", 0) == 0 && inPrefab) {
+            std::stringstream ss(line.substr(4));
+            std::string tok;
+            std::vector<std::string> parts;
+            while (std::getline(ss, tok, '|')) parts.push_back(tok);
+            if (parts.size() >= 13) {
+                PrefabObjData o;
+                o.objectID = std::stoi(parts[0]);
+                o.dx = std::stof(parts[1]);
+                o.dy = std::stof(parts[2]);
+                o.rot = std::stof(parts[3]);
+                o.scaleX = std::stof(parts[4]);
+                o.scaleY = std::stof(parts[5]);
+                o.flipX = (std::stoi(parts[6]) != 0);
+                o.flipY = (std::stoi(parts[7]) != 0);
+                o.zLayer = std::stoi(parts[8]);
+                o.zOrder = std::stoi(parts[9]);
+                o.color1 = std::stoi(parts[10]);
+                o.color2 = std::stoi(parts[11]);
+                o.noGlow = (std::stoi(parts[12]) != 0);
+                current.objects.push_back(o);
+            }
+        } else if (line == "END_PREFAB" && inPrefab) {
+            if (!current.objects.empty()) {
+                s_prefabs.push_back(std::move(current));
+            }
+            inPrefab = false;
+        }
+    }
+}
+
+void DecoratorEngine::savePrefabsToDisk() {
+    auto path = getPrefabsFilePath();
+    std::ofstream out(path, std::ios::trunc);
+    if (!out.is_open()) return;
+
+    for (auto const& p : s_prefabs) {
+        std::string safeName = p.name;
+        std::replace(safeName.begin(), safeName.end(), '|', '-');
+        std::replace(safeName.begin(), safeName.end(), '\n', ' ');
+
+        out << fmt::format(
+            "PREFAB|{}|{:.1f}|{:.1f}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+            safeName, p.width, p.height,
+            p.previewColor1.r, p.previewColor1.g, p.previewColor1.b,
+            p.previewColor2.r, p.previewColor2.g, p.previewColor2.b,
+            p.previewGlow.r, p.previewGlow.g, p.previewGlow.b
+        );
+        for (auto const& c : p.colors) {
+            out << fmt::format(
+                "COL|{}|{}|{}|{}|{}|{:.2f}\n",
+                c.channelID, c.color.r, c.color.g, c.color.b,
+                c.blending ? 1 : 0, c.opacity
+            );
+        }
+        for (auto const& o : p.objects) {
+            out << fmt::format(
+                "OBJ|{}|{:.2f}|{:.2f}|{:.1f}|{:.2f}|{:.2f}|{}|{}|{}|{}|{}|{}|{}\n",
+                o.objectID, o.dx, o.dy, o.rot, o.scaleX, o.scaleY,
+                o.flipX ? 1 : 0, o.flipY ? 1 : 0,
+                o.zLayer, o.zOrder, o.color1, o.color2, o.noGlow ? 1 : 0
+            );
+        }
+        out << "END_PREFAB\n";
+    }
+}
+
+std::vector<SavedPrefab> const& DecoratorEngine::getSavedPrefabs() {
+    loadPrefabsIfNeeded();
+    return s_prefabs;
+}
+
+bool DecoratorEngine::deletePrefab(int prefabIndex) {
+    loadPrefabsIfNeeded();
+    if (prefabIndex < 0 || prefabIndex >= static_cast<int>(s_prefabs.size())) return false;
+    s_prefabs.erase(s_prefabs.begin() + prefabIndex);
+    savePrefabsToDisk();
+    return true;
+}
+
+int DecoratorEngine::capturePrefabFromSelection(EditorUI* ui) {
+    loadPrefabsIfNeeded();
+    auto* editor = LevelEditorLayer::get();
+    if (!ui || !editor) return 0;
+
+    CCArray* targets = ui->getSelectedObjects();
+    if (!targets || targets->count() == 0) return 0;
+
+    std::vector<GameObject*> decoObjs;
+    std::set<int> usedColorIDs = { 1000, 1001 };
+
+    float minX = std::numeric_limits<float>::max();
+    float maxX = std::numeric_limits<float>::lowest();
+    float minY = std::numeric_limits<float>::max();
+    float maxY = std::numeric_limits<float>::lowest();
+
+    for (auto* obj : CCArrayExt<GameObject*>(targets)) {
+        if (!obj || obj->m_objectType != GameObjectType::Decoration) continue;
+        decoObjs.push_back(obj);
+        auto pos = obj->getPosition();
+        minX = std::min(minX, pos.x);
+        maxX = std::max(maxX, pos.x);
+        minY = std::min(minY, pos.y);
+        maxY = std::max(maxY, pos.y);
+        if (obj->m_baseColor && obj->m_baseColor->m_colorID > 0) usedColorIDs.insert(obj->m_baseColor->m_colorID);
+        if (obj->m_detailColor && obj->m_detailColor->m_colorID > 0) usedColorIDs.insert(obj->m_detailColor->m_colorID);
+    }
+
+    if (decoObjs.empty()) return 0;
+
+    float centerX = (minX + maxX) * 0.5f;
+    float centerY = (minY + maxY) * 0.5f;
+
+    SavedPrefab prefab;
+    prefab.width = std::max(30.f, (maxX - minX) + 30.f);
+    prefab.height = std::max(30.f, (maxY - minY) + 30.f);
+
+    std::string baseName = (editor->m_level && !std::string(editor->m_level->m_levelName).empty())
+        ? std::string(editor->m_level->m_levelName)
+        : "Estructura";
+
+    int num = 1;
+    for (auto const& existing : s_prefabs) {
+        if (existing.name.rfind(baseName + " #", 0) == 0) num++;
+    }
+    prefab.name = fmt::format("{} #{}", baseName, num);
+
+    bool gotC1 = false, gotC2 = false, gotGlow = false;
+    if (editor->m_levelSettings && editor->m_levelSettings->m_effectManager) {
+        auto* em = editor->m_levelSettings->m_effectManager;
+        for (int cid : usedColorIDs) {
+            if (auto* ca = em->getColorAction(cid)) {
+                PrefabColorData pcd;
+                pcd.channelID = cid;
+                pcd.color = ca->m_fromColor;
+                pcd.blending = ca->m_blending;
+                pcd.opacity = ca->m_fromOpacity;
+                prefab.colors.push_back(pcd);
+
+                if (cid != 1000 && cid != 1001) {
+                    if (ca->m_blending && !gotGlow) {
+                        prefab.previewGlow = ca->m_fromColor;
+                        gotGlow = true;
+                    } else if (!gotC1) {
+                        prefab.previewColor1 = ca->m_fromColor;
+                        gotC1 = true;
+                    } else if (!gotC2) {
+                        prefab.previewColor2 = ca->m_fromColor;
+                        gotC2 = true;
+                    }
+                }
+            }
+        }
+    }
+
+    size_t limit = std::min<size_t>(decoObjs.size(), 600);
+    for (size_t i = 0; i < limit; ++i) {
+        auto* obj = decoObjs[i];
+        auto pos = obj->getPosition();
+        PrefabObjData o;
+        o.objectID = obj->m_objectID;
+        o.dx = pos.x - centerX;
+        o.dy = pos.y - centerY;
+        o.rot = obj->getRotation();
+        o.scaleX = obj->getScaleX();
+        o.scaleY = obj->getScaleY();
+        o.flipX = obj->isFlipX();
+        o.flipY = obj->isFlipY();
+        o.zLayer = static_cast<int>(obj->m_zLayer);
+        o.zOrder = obj->m_zOrder;
+        o.color1 = obj->m_baseColor ? obj->m_baseColor->m_colorID : 0;
+        o.color2 = obj->m_detailColor ? obj->m_detailColor->m_colorID : 0;
+        o.noGlow = obj->m_hasNoGlow;
+        prefab.objects.push_back(o);
+    }
+
+    s_prefabs.push_back(prefab);
+    savePrefabsToDisk();
+    return static_cast<int>(prefab.objects.size());
+}
+
+int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig const& options) {
+    loadPrefabsIfNeeded();
+    auto* editor = LevelEditorLayer::get();
+    if (!ui || !editor) return 0;
+    if (prefabIndex < 0 || prefabIndex >= static_cast<int>(s_prefabs.size())) return 0;
+
+    auto const& prefab = s_prefabs[prefabIndex];
+    if (prefab.objects.empty()) return 0;
+
+    CCArray* targets = options.decorateWholeLevel ? editor->m_objects : ui->getSelectedObjects();
+    if (!targets || targets->count() == 0) return 0;
+
+    // 1. Mapear los colores originales de la plantilla a canales dedicados (201..240)
+    std::map<int, int> colorMap;
+    int nextChannel = 201;
+    ccColor3B bgCol = { 0, 0, 0 };
+    bool hasBg = false;
+
+    for (auto const& c : prefab.colors) {
+        if (c.channelID == 1000) {
+            bgCol = c.color;
+            hasBg = true;
+            if (options.generateTriggers) {
+                setupColorChannel(editor, 1000, c.color, false, 1.f);
+            }
+            continue;
+        }
+        if (c.channelID >= 1001) {
+            colorMap[c.channelID] = c.channelID;
+            continue;
+        }
+        if (nextChannel <= 240) {
+            int mapped = nextChannel++;
+            colorMap[c.channelID] = mapped;
+            setupColorChannel(editor, mapped, c.color, c.blending, c.opacity);
+        }
+    }
+
+    // 2. Recoger sólidos, rampas y hazards del layout seleccionado
+    std::vector<GameObject*> solidBlocks;
+    std::vector<GameObject*> slopes;
+    std::vector<GameObject*> hazards;
+
+    float minX = std::numeric_limits<float>::max();
+    float maxX = std::numeric_limits<float>::lowest();
+    float maxY = std::numeric_limits<float>::lowest();
+    float refX = 0.f, refY = 0.f;
+    bool hasRef = false;
+
+    for (auto* obj : CCArrayExt<GameObject*>(targets)) {
+        if (!obj) continue;
+        auto pos = obj->getPosition();
+        minX = std::min(minX, pos.x);
+        maxX = std::max(maxX, pos.x);
+        maxY = std::max(maxY, pos.y);
+
+        if (obj->m_objectType == GameObjectType::Solid) {
+            if (!hasRef) {
+                refX = pos.x;
+                refY = pos.y;
+                hasRef = true;
+            }
+            solidBlocks.push_back(obj);
+        } else if (obj->m_objectType == GameObjectType::Slope) {
+            slopes.push_back(obj);
+        } else if (obj->m_objectType == GameObjectType::Hazard) {
+            hazards.push_back(obj);
+        }
+    }
+
+    if (solidBlocks.empty() && slopes.empty() && hazards.empty()) return 0;
+
+    // 3. Agrupar bloques sólidos en islas conectadas (Flood-Fill / BFS)
+    struct Island {
+        float minX, maxX, minY, maxY;
+        std::set<std::pair<int, int>> cells;
+    };
+
+    std::map<std::pair<int, int>, GameObject*> gridMap;
+    for (auto* b : solidBlocks) {
+        auto pos = b->getPosition();
+        int gx = static_cast<int>(std::round((pos.x - refX) / 30.f));
+        int gy = static_cast<int>(std::round((pos.y - refY) / 30.f));
+        gridMap[{ gx, gy }] = b;
+    }
+
+    std::set<std::pair<int, int>> visited;
+    std::vector<Island> islands;
+
+    for (auto const& [cell, obj] : gridMap) {
+        if (visited.count(cell)) continue;
+        Island isl;
+        isl.minX = isl.minY = std::numeric_limits<float>::max();
+        isl.maxX = isl.maxY = std::numeric_limits<float>::lowest();
+
+        std::queue<std::pair<int, int>> q;
+        q.push(cell);
+        visited.insert(cell);
+
+        while (!q.empty()) {
+            auto cur = q.front();
+            q.pop();
+            isl.cells.insert(cur);
+            auto p = gridMap[cur]->getPosition();
+            isl.minX = std::min(isl.minX, p.x - 15.f);
+            isl.maxX = std::max(isl.maxX, p.x + 15.f);
+            isl.minY = std::min(isl.minY, p.y - 15.f);
+            isl.maxY = std::max(isl.maxY, p.y + 15.f);
+
+            // Oscurece el bloque base del layout para que no tape la deco real
+            applyLayering(gridMap[cur], options.baseEditorLayer, ZLayer::B2, -15, true);
+            if (gridMap[cur]->m_baseColor) gridMap[cur]->m_baseColor->m_colorID = colorMap.count(1) ? colorMap[1] : 201;
+
+            const int dirs[4][2] = { {1,0}, {-1,0}, {0,1}, {0,-1} };
+            for (auto const& d : dirs) {
+                std::pair<int, int> nxt = { cur.first + d[0], cur.second + d[1] };
+                if (gridMap.count(nxt) && !visited.count(nxt)) {
+                    visited.insert(nxt);
+                    q.push(nxt);
+                }
+            }
+        }
+        islands.push_back(std::move(isl));
+    }
+
+    auto* createdObjs = CCArray::create();
+    int spawnedCount = 0;
+
+    // 4. Estampar y adaptar la estructura real en mosaico sobre cada isla
+    float stepX = std::max(60.f, prefab.width * 0.85f);
+    float stepY = std::max(60.f, prefab.height * 0.85f);
+
+    for (auto const& isl : islands) {
+        float islW = isl.maxX - isl.minX;
+        float islH = isl.maxY - isl.minY;
+        float islCX = (isl.minX + isl.maxX) * 0.5f;
+        float islCY = (isl.minY + isl.maxY) * 0.5f;
+
+        int tilesX = std::max(1, static_cast<int>(std::ceil(islW / stepX)));
+        int tilesY = std::max(1, static_cast<int>(std::ceil(islH / stepY)));
+
+        float startX = (tilesX == 1) ? islCX : (isl.minX + stepX * 0.5f);
+        float startY = (tilesY == 1) ? islCY : (isl.minY + stepY * 0.5f);
+
+        for (int tx = 0; tx < tilesX; ++tx) {
+            for (int ty = 0; ty < tilesY; ++ty) {
+                float tileCX = startX + tx * stepX;
+                float tileCY = startY + ty * stepY;
+                bool mirrorX = (tx % 2 == 1);
+
+                for (auto const& po : prefab.objects) {
+                    float dx = mirrorX ? -po.dx : po.dx;
+                    float dy = po.dy;
+                    CCPoint spawnPos = { tileCX + dx, tileCY + dy };
+
+                    // Recorte inteligente: mantiene objetos dentro de la isla (+24px margen para glows/bordes)
+                    if (spawnPos.x < isl.minX - 24.f || spawnPos.x > isl.maxX + 24.f ||
+                        spawnPos.y < isl.minY - 24.f || spawnPos.y > isl.maxY + 24.f) {
+                        continue;
+                    }
+
+                    auto* d = createSafeDeco(editor, po.objectID, spawnPos);
+                    if (!d) continue;
+
+                    d->setRotation(mirrorX ? -po.rot : po.rot);
+                    d->setScaleX(po.scaleX);
+                    d->setScaleY(po.scaleY);
+                    d->setFlipX(mirrorX ? !po.flipX : po.flipX);
+                    d->setFlipY(po.flipY);
+
+                    bool noGlow = !options.useGlow ? true : po.noGlow;
+                    applyLayering(d, options.baseEditorLayer + 1, static_cast<ZLayer>(po.zLayer), po.zOrder, noGlow);
+
+                    if (d->m_baseColor && po.color1 > 0) {
+                        d->m_baseColor->m_colorID = colorMap.count(po.color1) ? colorMap[po.color1] : po.color1;
+                    }
+                    if (d->m_detailColor && po.color2 > 0) {
+                        d->m_detailColor->m_colorID = colorMap.count(po.color2) ? colorMap[po.color2] : po.color2;
+                    }
+
+                    createdObjs->addObject(d);
+                    spawnedCount++;
+                }
+            }
+        }
+    }
+
+    // 5. Colorear slopes y hazards del layout con los canales del prefab
+    int mainChan = colorMap.count(1) ? colorMap[1] : 201;
+    int secChan = colorMap.count(2) ? colorMap[2] : mainChan;
+    for (auto* sl : slopes) {
+        applyLayering(sl, options.baseEditorLayer, ZLayer::B2, -4, !options.useGlow);
+        if (sl->m_baseColor) sl->m_baseColor->m_colorID = mainChan;
+        if (sl->m_detailColor) sl->m_detailColor->m_colorID = secChan;
+        spawnedCount++;
+    }
+    for (auto* hz : hazards) {
+        applyLayering(hz, options.baseEditorLayer + 2, ZLayer::T1, 8, !options.useGlow);
+        if (hz->m_baseColor) hz->m_baseColor->m_colorID = mainChan;
+        if (hz->m_detailColor) hz->m_detailColor->m_colorID = secChan;
+        spawnedCount++;
+    }
+
+    // Trigger de BG si el prefab tenía color 1000
+    if (options.generateTriggers && hasBg && spawnedCount > 0) {
+        float triggerX = std::max(0.f, minX - 30.f);
+        if (auto* bg = static_cast<EffectGameObject*>(editor->createObject(899, { triggerX, maxY + 150.f }, false))) {
+            bg->m_triggerTargetColor = bgCol;
+            bg->m_targetGroupID = 1000;
+            bg->m_duration = 0.35f;
+            applyLayering(bg, options.baseEditorLayer + 5, ZLayer::T1, 1, true);
+        }
+    }
+
+    if (spawnedCount > 0) {
+        editor->updateOptions();
+        ui->updateButtons();
+    }
+    return spawnedCount;
+}
+
 enum class ThemeArch {
-    TechElectric,     // i n j u r y, Thinking Space II, i want ya
-    HeavyIndustrial,  // Artemis 13, No Survivors, Insaction - Part 1
-    CosmicAbyssal     // The Bloop 1 & 2, andromeda 1 & 2, Insaction - Part 2
+    TechElectric,
+    HeavyIndustrial,
+    CosmicAbyssal
 };
 
 static ThemeArch getThemeArch(int styleId) {
     switch (styleId) {
-        case 0: // i n j u r y
-        case 2: // Thinking Space II
-        case 8: // i want ya
+        case 0:
+        case 2:
+        case 8:
             return ThemeArch::TechElectric;
-        case 1: // Artemis 13
-        case 7: // No Survivors
-        case 9: // Insaction - Part 1
+        case 1:
+        case 7:
+        case 9:
             return ThemeArch::HeavyIndustrial;
-        default: // The Bloop, andromeda, Insaction - Part 2
+        default:
             return ThemeArch::CosmicAbyssal;
     }
 }
@@ -134,7 +593,6 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
 
     ThemeArch arch = getThemeArch(config.id);
 
-    // Canales de color: 101 base oscura, 102 detalle, 103 glow medio, 104 glow ambiental suave
     setupColorChannel(editor, 1000, config.bgColor, false, 1.f);
     setupColorChannel(editor, 101, config.primaryColor, false, 1.f);
     setupColorChannel(editor, 102, config.secondaryColor, false, 1.f);
@@ -187,7 +645,6 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
 
     if (solidBlocks.empty() && slopes.empty() && hazards.empty() && decoOutlines.empty()) return 0;
 
-    // Mapa exacto de celdas ocupadas (incluye bloques rotados 90, 180, 270)
     std::set<std::pair<int, int>> solidGrid;
     for (auto* obj : solidBlocks) {
         if (isOrthogonalRot(obj->getRotation())) {
@@ -230,7 +687,6 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         addDecoObj(config.edgeGlowID, { pos.x + ux * dist, pos.y + uy * dist }, normalToDeg(ux, uy), sx, sy, 3, ZLayer::T1, zo, cid, false);
     };
 
-    // --- 1. BLOQUES SÓLIDOS (CONTORNO + RELLENO POR ZONAS) ---
     int perimeterCounter = 0;
     for (size_t idx = 0; idx < solidBlocks.size(); ++idx) {
         auto* obj = solidBlocks[idx];
@@ -241,29 +697,24 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         int gy = static_cast<int>(std::round((pos.y - refY) / 30.f));
         bool ceiling = isCeiling(pos);
 
-        // Bloque original al fondo y coloreado sólido
         applyLayering(obj, config.baseEditorLayer, ZLayer::B2, -8, true);
         if (obj->m_baseColor) obj->m_baseColor->m_colorID = 101;
         if (obj->m_detailColor) obj->m_detailColor->m_colorID = 102;
 
-        // Relleno sólido uniforme para tapar líneas blancas de layout
         addDecoObj(211, pos, ortho ? 0.f : rot, 1.0f, 1.0f, 0, ZLayer::B2, -4, 101, true);
 
-        // Vecinos en coordenadas de mundo (si es ortogonal)
         bool hasTop    = ortho && solidGrid.count({ gx, gy + 1 });
         bool hasBottom = ortho && solidGrid.count({ gx, gy - 1 });
         bool hasLeft   = ortho && solidGrid.count({ gx - 1, gy });
         bool hasRight  = ortho && solidGrid.count({ gx + 1, gy });
         bool isInterior = hasTop && hasBottom && hasLeft && hasRight;
 
-        // Relieve 3D / Bevel solo en el borde exterior para no ensuciar el interior
         if (config.use3DBevel && !isInterior) {
             float bx = (!hasRight) ? 5.f : ((!hasLeft) ? -4.f : 4.f);
             float by = (!hasBottom) ? -5.f : ((!hasTop) ? 4.f : -4.f);
             addDecoObj(211, { pos.x + bx, pos.y + by }, ortho ? 0.f : rot, 1.0f, 1.0f, 0, ZLayer::B2, -12, 102, true);
         }
 
-        // Textura interior por bloques espaciados (cero cuadrícula repetida)
         bool patternHit = ((gx & 1) == 0 && (gy & 1) == 0);
         if (isInterior) {
             if (patternHit) {
@@ -272,7 +723,6 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
                 } else if (arch == ThemeArch::HeavyIndustrial) {
                     addDecoObj(config.accentObjID, pos, 45.f, 0.9f, 0.9f, 1, ZLayer::B1, 2, 102, true);
                 } else {
-                    // CosmicAbyssal: interior más limpio con glow ambiental muy suave
                     if (config.useGlow && ((gx + gy) % 4 == 0)) {
                         addDecoObj(config.radialGlowID, pos, 0.f, 1.8f, 1.8f, 1, ZLayer::B1, 1, 104, false);
                     }
@@ -280,8 +730,6 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
             }
         } else {
             perimeterCounter++;
-
-            // Bordes únicamente en caras que dan al aire
             auto addExposedEdge = [&](float wx, float wy) {
                 float faceDeg = normalToDeg(wx, wy);
                 addDecoObj(config.lineDetailID, { pos.x + wx * 14.5f, pos.y + wy * 14.5f }, faceDeg, 1.0f, 0.85f, 2, ZLayer::T1, 10, 102, true);
@@ -301,7 +749,6 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
                 if (!hasLeft)   addExposedEdge(-1.f, 0.f);
                 if (!hasRight)  addExposedEdge(1.f, 0.f);
 
-                // Conectores en esquinas exteriores reales
                 auto addCornerAccent = [&](float cx, float cy) {
                     if (arch == ThemeArch::CosmicAbyssal) return;
                     addDecoObj(config.accentObjID, { pos.x + cx * 10.f, pos.y + cy * 10.f }, 45.f, 0.45f, 0.45f, 2, ZLayer::T1, 12, 102, !config.useGlow);
@@ -312,12 +759,10 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
                 if (!hasBottom && !hasRight) addCornerAccent(1.f, -1.f);
             }
 
-            // Glow ambiental grande (1888) espaciado solo cada 7 bloques de perímetro
             if (config.useGlow && (perimeterCounter % 7 == 0)) {
                 addDecoObj(config.radialGlowID, pos, 0.f, 2.6f, 2.6f, 4, ZLayer::T1, 22, 104, false);
             }
 
-            // Detalle aéreo sutil lejos del camino del jugador
             bool openOuter = ortho ? (ceiling ? !hasTop : !hasBottom) : true;
             if (openOuter && (perimeterCounter % 5 == 0)) {
                 float airDy = ceiling ? 46.f : -46.f;
@@ -332,7 +777,6 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         }
     }
 
-    // --- 2. RAMPAS (SLOPES) CON DIRECCIÓN EXACTA ---
     for (size_t idx = 0; idx < slopes.size(); ++idx) {
         auto* sl = slopes[idx];
         auto pos = sl->getPosition();
@@ -361,7 +805,6 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         decoratedCount++;
     }
 
-    // --- 3. CONTORNOS EXISTENTES ---
     for (size_t idx = 0; idx < decoOutlines.size(); ++idx) {
         auto* dec = decoOutlines[idx];
         applyLayering(dec, config.baseEditorLayer + 2, ZLayer::T1, 10, !config.useGlow);
@@ -373,7 +816,6 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         decoratedCount++;
     }
 
-    // --- 4. PINCHOS Y SIERRAS (HAZARDS) ---
     for (size_t idx = 0; idx < hazards.size(); ++idx) {
         auto* spike = hazards[idx];
         auto pos = spike->getPosition();
@@ -470,16 +912,4 @@ int DecoratorEngine::exportTemplateToClipboard(EditorUI* ui) {
             obj->getRotation(),
             obj->getScaleX(),
             obj->getScaleY(),
-            obj->isFlipX() ? 1 : 0,
-            obj->isFlipY() ? 1 : 0,
-            static_cast<int>(obj->m_zLayer),
-            obj->m_zOrder,
-            c1, c2,
-            obj->m_hasNoGlow ? 1 : 0
-        );
-    }
-    out += "=== FIN PLANTILLA ===\n\n";
-
-    geode::utils::clipboard::write(out);
-    return static_cast<int>(decoObjs.size());
-}
+            obj->isFlipX() ? 1 :
