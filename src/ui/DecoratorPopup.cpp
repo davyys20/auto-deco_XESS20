@@ -21,15 +21,14 @@ bool DecoratorPopup::init(EditorUI* ui) {
     m_editorUI = ui;
     m_config = getPresetByIndex(0);
 
-    this->setID("auto-decorator-popup");
-    this->setTitle("Auto Decorator - 50 Estilos (GD 2.2091)");
+    this->setTitle("Auto Decorator - Mis Niveles (GD 2.2091)");
 
     auto winSize = m_mainLayer->getContentSize();
     auto* menu = CCMenu::create();
     menu->setPosition({ 0.f, 0.f });
     m_mainLayer->addChild(menu);
 
-    m_styleLabel = CCLabelBMFont::create("Estilo: KOCMOC", "goldFont.fnt");
+    m_styleLabel = CCLabelBMFont::create("Estilo: i n j u r y", "goldFont.fnt");
     m_styleLabel->setScale(0.55f);
     m_styleLabel->setPosition({ winSize.width / 2.f, winSize.height - 46.f });
     m_mainLayer->addChild(m_styleLabel);
