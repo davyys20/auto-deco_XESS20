@@ -303,6 +303,9 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
     CCArray* targets = options.decorateWholeLevel ? editor->m_objects : ui->getSelectedObjects();
     if (!targets || targets->count() == 0) return 0;
 
+    // Canal 241 = invisible (opacidad 0) para ocultar los bloques base del layout sin quitarles hitbox
+    setupColorChannel(editor, 241, { 0, 0, 0 }, false, 0.f);
+
     std::map<int, int> colorMap;
     int nextChannel = 201;
     ccColor3B bgCol = { 0, 0, 0 };
@@ -397,8 +400,10 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
             isl.minY = std::min(isl.minY, p.y - 15.f);
             isl.maxY = std::max(isl.maxY, p.y + 15.f);
 
+            // Hace invisible el bloque base del layout manteniendo su hitbox sólida
             applyLayering(gridMap[cur], options.baseEditorLayer, ZLayer::B2, -15, true);
-            if (gridMap[cur]->m_baseColor) gridMap[cur]->m_baseColor->m_colorID = colorMap.count(1) ? colorMap[1] : 201;
+            if (gridMap[cur]->m_baseColor) gridMap[cur]->m_baseColor->m_colorID = 241;
+            if (gridMap[cur]->m_detailColor) gridMap[cur]->m_detailColor->m_colorID = 241;
 
             const int dirs[4][2] = { {1,0}, {-1,0}, {0,1}, {0,-1} };
             for (auto const& d : dirs) {
@@ -441,12 +446,10 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
                     float dy = po.dy;
                     CCPoint spawnPos = { tileCX + dx, tileCY + dy };
 
-                    // Verifica celda exacta en la isla para nunca invadir huecos de aire
                     int sgx = static_cast<int>(std::round((spawnPos.x - refX) / 30.f));
                     int sgy = static_cast<int>(std::round((spawnPos.y - refY) / 30.f));
                     bool insideBlock = isl.cells.count({ sgx, sgy }) > 0;
                     if (!insideBlock) {
-                        // Permite solo bordes/glow pegados a una cara de un bloque real (<= 16px)
                         bool nearEdge = false;
                         for (int ox = -1; ox <= 1 && !nearEdge; ++ox) {
                             for (int oy = -1; oy <= 1 && !nearEdge; ++oy) {
