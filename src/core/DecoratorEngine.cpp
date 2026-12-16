@@ -48,6 +48,32 @@ static float normalToDeg(float nx, float ny) {
     return CC_RADIANS_TO_DEGREES(std::atan2(nx, ny));
 }
 
+static bool isOrthogonalRot(float rotDeg) {
+    float m = std::fmod(std::abs(rotDeg), 90.f);
+    return (m < 1.f || m > 89.f);
+}
+
+enum class ThemeArch {
+    TechElectric,     // i n j u r y, Thinking Space II, i want ya
+    HeavyIndustrial,  // Artemis 13, No Survivors, Insaction - Part 1
+    CosmicAbyssal     // The Bloop 1 & 2, andromeda 1 & 2, Insaction - Part 2
+};
+
+static ThemeArch getThemeArch(int styleId) {
+    switch (styleId) {
+        case 0: // i n j u r y
+        case 2: // Thinking Space II
+        case 8: // i want ya
+            return ThemeArch::TechElectric;
+        case 1: // Artemis 13
+        case 7: // No Survivors
+        case 9: // Insaction - Part 1
+            return ThemeArch::HeavyIndustrial;
+        default: // The Bloop, andromeda, Insaction - Part 2
+            return ThemeArch::CosmicAbyssal;
+    }
+}
+
 void DecoratorEngine::placeOrderedTriggers(
     LevelEditorLayer* editor,
     float minX,
@@ -106,13 +132,15 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
     CCArray* targets = config.decorateWholeLevel ? editor->m_objects : ui->getSelectedObjects();
     if (!targets || targets->count() == 0) return 0;
 
+    ThemeArch arch = getThemeArch(config.id);
+
+    // Canales de color: 101 base oscura, 102 detalle, 103 glow medio, 104 glow ambiental suave
     setupColorChannel(editor, 1000, config.bgColor, false, 1.f);
     setupColorChannel(editor, 101, config.primaryColor, false, 1.f);
     setupColorChannel(editor, 102, config.secondaryColor, false, 1.f);
-    setupColorChannel(editor, 103, config.glowColor, true, 0.90f);
-    setupColorChannel(editor, 104, config.glowColor, true, 0.38f);
+    setupColorChannel(editor, 103, config.glowColor, true, arch == ThemeArch::HeavyIndustrial ? 0.65f : 0.50f);
+    setupColorChannel(editor, 104, config.glowColor, true, arch == ThemeArch::CosmicAbyssal ? 0.28f : 0.22f);
 
-    std::set<std::pair<int, int>> solidGrid;
     std::vector<GameObject*> solidBlocks;
     std::vector<GameObject*> slopes;
     std::vector<GameObject*> hazards;
@@ -122,6 +150,9 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
     float minX = std::numeric_limits<float>::max();
     float maxX = std::numeric_limits<float>::lowest();
     float maxY = std::numeric_limits<float>::lowest();
+    float refX = 0.f;
+    float refY = 0.f;
+    bool hasRef = false;
 
     for (auto* obj : CCArrayExt<GameObject*>(targets)) {
         if (!obj) continue;
@@ -139,8 +170,10 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         }
 
         if (obj->m_objectType == GameObjectType::Solid) {
-            if (std::abs(obj->getRotation()) < 0.5f) {
-                solidGrid.insert({ static_cast<int>(std::round(pos.x / 30.f)), static_cast<int>(std::round(pos.y / 30.f)) });
+            if (!hasRef && isOrthogonalRot(obj->getRotation())) {
+                refX = pos.x;
+                refY = pos.y;
+                hasRef = true;
             }
             solidBlocks.push_back(obj);
         } else if (obj->m_objectType == GameObjectType::Slope) {
@@ -153,6 +186,17 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
     }
 
     if (solidBlocks.empty() && slopes.empty() && hazards.empty() && decoOutlines.empty()) return 0;
+
+    // Mapa exacto de celdas ocupadas (incluye bloques rotados 90, 180, 270)
+    std::set<std::pair<int, int>> solidGrid;
+    for (auto* obj : solidBlocks) {
+        if (isOrthogonalRot(obj->getRotation())) {
+            auto pos = obj->getPosition();
+            int gx = static_cast<int>(std::round((pos.x - refX) / 30.f));
+            int gy = static_cast<int>(std::round((pos.y - refY) / 30.f));
+            solidGrid.insert({ gx, gy });
+        }
+    }
 
     auto isCeiling = [&](CCPoint pos) {
         int slice = static_cast<int>(std::floor(pos.x / 90.f));
@@ -173,6 +217,7 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         d->setScaleY(sy);
         applyLayering(d, config.baseEditorLayer + layerOff, zl, zo, noGlow);
         if (d->m_baseColor) d->m_baseColor->m_colorID = cid;
+        if (d->m_detailColor) d->m_detailColor->m_colorID = cid;
         createdObjs->addObject(d);
         decoratedCount++;
     };
@@ -185,55 +230,105 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         addDecoObj(config.edgeGlowID, { pos.x + ux * dist, pos.y + uy * dist }, normalToDeg(ux, uy), sx, sy, 3, ZLayer::T1, zo, cid, false);
     };
 
-    // --- 1. BLOQUES SÓLIDOS ---
+    // --- 1. BLOQUES SÓLIDOS (CONTORNO + RELLENO POR ZONAS) ---
+    int perimeterCounter = 0;
     for (size_t idx = 0; idx < solidBlocks.size(); ++idx) {
         auto* obj = solidBlocks[idx];
         auto pos = obj->getPosition();
         float rot = obj->getRotation();
-        bool isAligned = std::abs(rot) < 0.5f;
-        int gx = static_cast<int>(std::round(pos.x / 30.f));
-        int gy = static_cast<int>(std::round(pos.y / 30.f));
+        bool ortho = isOrthogonalRot(rot);
+        int gx = static_cast<int>(std::round((pos.x - refX) / 30.f));
+        int gy = static_cast<int>(std::round((pos.y - refY) / 30.f));
         bool ceiling = isCeiling(pos);
 
-        applyLayering(obj, config.baseEditorLayer, ZLayer::B1, -5, !config.useGlow);
+        // Bloque original al fondo y coloreado sólido
+        applyLayering(obj, config.baseEditorLayer, ZLayer::B2, -8, true);
         if (obj->m_baseColor) obj->m_baseColor->m_colorID = 101;
         if (obj->m_detailColor) obj->m_detailColor->m_colorID = 102;
 
-        if (config.use3DBevel) {
-            auto off = rotateVec(5.f, -5.f, rot);
-            addDecoObj(211, { pos.x + off.x, pos.y + off.y }, rot, 1.0f, 1.0f, 0, ZLayer::B2, -12, 101, true);
+        // Relleno sólido uniforme para tapar líneas blancas de layout
+        addDecoObj(211, pos, ortho ? 0.f : rot, 1.0f, 1.0f, 0, ZLayer::B2, -4, 101, true);
+
+        // Vecinos en coordenadas de mundo (si es ortogonal)
+        bool hasTop    = ortho && solidGrid.count({ gx, gy + 1 });
+        bool hasBottom = ortho && solidGrid.count({ gx, gy - 1 });
+        bool hasLeft   = ortho && solidGrid.count({ gx - 1, gy });
+        bool hasRight  = ortho && solidGrid.count({ gx + 1, gy });
+        bool isInterior = hasTop && hasBottom && hasLeft && hasRight;
+
+        // Relieve 3D / Bevel solo en el borde exterior para no ensuciar el interior
+        if (config.use3DBevel && !isInterior) {
+            float bx = (!hasRight) ? 5.f : ((!hasLeft) ? -4.f : 4.f);
+            float by = (!hasBottom) ? -5.f : ((!hasTop) ? 4.f : -4.f);
+            addDecoObj(211, { pos.x + bx, pos.y + by }, ortho ? 0.f : rot, 1.0f, 1.0f, 0, ZLayer::B2, -12, 102, true);
         }
 
-        // Detalle real de GD según el estilo (usando los IDs extraídos de ids.txt)
-        addDecoObj(config.accentObjID, pos, rot + ((idx % 2 == 0) ? 0.f : 90.f), 0.72f, 0.72f, 1, ZLayer::B1, 3, 102, !config.useGlow);
+        // Textura interior por bloques espaciados (cero cuadrícula repetida)
+        bool patternHit = ((gx & 1) == 0 && (gy & 1) == 0);
+        if (isInterior) {
+            if (patternHit) {
+                if (arch == ThemeArch::TechElectric) {
+                    addDecoObj(config.accentObjID, pos, ((gx + gy) % 4 == 0) ? 0.f : 90.f, 0.85f, 0.85f, 1, ZLayer::B1, 2, 102, true);
+                } else if (arch == ThemeArch::HeavyIndustrial) {
+                    addDecoObj(config.accentObjID, pos, 45.f, 0.9f, 0.9f, 1, ZLayer::B1, 2, 102, true);
+                } else {
+                    // CosmicAbyssal: interior más limpio con glow ambiental muy suave
+                    if (config.useGlow && ((gx + gy) % 4 == 0)) {
+                        addDecoObj(config.radialGlowID, pos, 0.f, 1.8f, 1.8f, 1, ZLayer::B1, 1, 104, false);
+                    }
+                }
+            }
+        } else {
+            perimeterCounter++;
 
-        if (config.useGlow) {
-            // Glow radial real (1888) en el núcleo
-            addDecoObj(config.radialGlowID, pos, rot, 0.85f, 0.85f, 3, ZLayer::T1, 15, 103, false);
-        }
+            // Bordes únicamente en caras que dan al aire
+            auto addExposedEdge = [&](float wx, float wy) {
+                float faceDeg = normalToDeg(wx, wy);
+                addDecoObj(config.lineDetailID, { pos.x + wx * 14.5f, pos.y + wy * 14.5f }, faceDeg, 1.0f, 0.85f, 2, ZLayer::T1, 10, 102, true);
+                if (config.useGlow) {
+                    int glowCid = (arch == ThemeArch::CosmicAbyssal) ? 104 : 103;
+                    float glowDepth = (arch == ThemeArch::HeavyIndustrial) ? 1.35f : 1.15f;
+                    addDirectionalGlow(pos, wx, wy, 15.f, 1.05f, glowDepth, glowCid, 18);
+                }
+            };
 
-        // Caras expuestas: línea fina real + glow direccional
-        auto addFace = [&](float lnx, float lny) {
-            auto n = rotateVec(lnx, lny, rot);
-            float faceDeg = normalToDeg(n.x, n.y);
-            addDecoObj(config.lineDetailID, { pos.x + n.x * 14.f, pos.y + n.y * 14.f }, faceDeg, 1.0f, 0.85f, 2, ZLayer::T1, 10, 102, true);
-            addDirectionalGlow(pos, n.x, n.y, 16.f, 1.15f, 1.5f, 103, 20);
-        };
+            if (!ortho) {
+                auto nTop = rotateVec(0.f, 1.f, rot);
+                addExposedEdge(nTop.x, nTop.y);
+            } else {
+                if (!hasTop)    addExposedEdge(0.f, 1.f);
+                if (!hasBottom) addExposedEdge(0.f, -1.f);
+                if (!hasLeft)   addExposedEdge(-1.f, 0.f);
+                if (!hasRight)  addExposedEdge(1.f, 0.f);
 
-        if (!isAligned || !solidGrid.count({ gx, gy + 1 })) addFace(0.f, 1.f);
-        if (!isAligned || !solidGrid.count({ gx, gy - 1 })) addFace(0.f, -1.f);
-        if (!isAligned || !solidGrid.count({ gx - 1, gy })) addFace(-1.f, 0.f);
-        if (!isAligned || !solidGrid.count({ gx + 1, gy })) addFace(1.f, 0.f);
+                // Conectores en esquinas exteriores reales
+                auto addCornerAccent = [&](float cx, float cy) {
+                    if (arch == ThemeArch::CosmicAbyssal) return;
+                    addDecoObj(config.accentObjID, { pos.x + cx * 10.f, pos.y + cy * 10.f }, 45.f, 0.45f, 0.45f, 2, ZLayer::T1, 12, 102, !config.useGlow);
+                };
+                if (!hasTop && !hasLeft)     addCornerAccent(-1.f, 1.f);
+                if (!hasTop && !hasRight)    addCornerAccent(1.f, 1.f);
+                if (!hasBottom && !hasLeft)  addCornerAccent(-1.f, -1.f);
+                if (!hasBottom && !hasRight) addCornerAccent(1.f, -1.f);
+            }
 
-        // Decoración aérea sutil fuera del corredor de trayectoria
-        if (idx % 4 == 0 && (!isAligned || !solidGrid.count({ gx, ceiling ? gy + 1 : gy - 1 }))) {
-            auto airPos = pos + rotateVec(0.f, ceiling ? 42.f : -42.f, rot);
-            addDecoObj(config.airDecoID, airPos, rot + 45.f, 0.55f, 0.55f, 3, ZLayer::T1, 14, 103, !config.useGlow);
-        }
+            // Glow ambiental grande (1888) espaciado solo cada 7 bloques de perímetro
+            if (config.useGlow && (perimeterCounter % 7 == 0)) {
+                addDecoObj(config.radialGlowID, pos, 0.f, 2.6f, 2.6f, 4, ZLayer::T1, 22, 104, false);
+            }
 
-        // Bloom ambiental suave (1888 grande)
-        if (config.useGlow && idx % 4 == 0) {
-            addDecoObj(config.radialGlowID, pos, 0.f, 2.8f, 2.8f, 4, ZLayer::T1, 25, 104, false);
+            // Detalle aéreo sutil lejos del camino del jugador
+            bool openOuter = ortho ? (ceiling ? !hasTop : !hasBottom) : true;
+            if (openOuter && (perimeterCounter % 5 == 0)) {
+                float airDy = ceiling ? 46.f : -46.f;
+                CCPoint airPos = ortho ? CCPoint{ pos.x, pos.y + airDy } : (pos + rotateVec(0.f, airDy, rot));
+                int airGx = static_cast<int>(std::round((airPos.x - refX) / 30.f));
+                int airGy = static_cast<int>(std::round((airPos.y - refY) / 30.f));
+                if (!solidGrid.count({ airGx, airGy })) {
+                    float airScale = (arch == ThemeArch::TechElectric) ? 0.50f : 0.60f;
+                    addDecoObj(config.airDecoID, airPos, (arch == ThemeArch::TechElectric) ? 45.f : 0.f, airScale, airScale, 3, ZLayer::T1, 14, 103, !config.useGlow);
+                }
+            }
         }
     }
 
@@ -257,12 +352,12 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         float slopeDeg = normalToDeg(ux, uy);
         float hypScale = std::hypot(w, h) / 30.f;
 
-        applyLayering(sl, config.baseEditorLayer, ZLayer::B1, -4, !config.useGlow);
+        applyLayering(sl, config.baseEditorLayer, ZLayer::B2, -4, true);
         if (sl->m_baseColor) sl->m_baseColor->m_colorID = 101;
         if (sl->m_detailColor) sl->m_detailColor->m_colorID = 102;
 
-        addDecoObj(config.lineDetailID, pos, slopeDeg, hypScale, 0.9f, 2, ZLayer::T1, 10, 102, true);
-        addDirectionalGlow(pos, ux, uy, 14.f, hypScale * 1.1f, 1.5f, 103, 18);
+        addDecoObj(config.lineDetailID, pos, slopeDeg, hypScale, 0.85f, 2, ZLayer::T1, 10, 102, true);
+        addDirectionalGlow(pos, ux, uy, 12.f, hypScale * 1.05f, 1.2f, 104, 18);
         decoratedCount++;
     }
 
@@ -272,8 +367,8 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         applyLayering(dec, config.baseEditorLayer + 2, ZLayer::T1, 10, !config.useGlow);
         if (dec->m_baseColor) dec->m_baseColor->m_colorID = 102;
         if (dec->m_detailColor) dec->m_detailColor->m_colorID = 103;
-        if (config.useGlow && idx % 3 == 0) {
-            addDecoObj(config.radialGlowID, dec->getPosition(), 0.f, 1.1f, 1.1f, 3, ZLayer::T1, 16, 104, false);
+        if (config.useGlow && idx % 6 == 0) {
+            addDecoObj(config.radialGlowID, dec->getPosition(), 0.f, 1.4f, 1.4f, 3, ZLayer::T1, 16, 104, false);
         }
         decoratedCount++;
     }
@@ -287,7 +382,7 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         applyLayering(spike, config.baseEditorLayer + 2, ZLayer::T1, 8, !config.useGlow);
         if (spike->m_baseColor) spike->m_baseColor->m_colorID = 101;
         if (spike->m_detailColor) spike->m_detailColor->m_colorID = 102;
-        addDirectionalGlow(pos, n.x, n.y, 4.f, 1.2f, 1.5f, 103, 6);
+        addDirectionalGlow(pos, n.x, n.y, 4.f, 1.0f, 1.2f, 104, 6);
         decoratedCount++;
     }
 
