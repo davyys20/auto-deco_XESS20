@@ -4,6 +4,9 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <map>
+#include <set>
+#include <utility>
 #include <vector>
 
 using namespace geode::prelude;
@@ -35,6 +38,22 @@ static GameObject* createSafeDeco(LevelEditorLayer* editor, int objID, CCPoint p
         return nullptr;
     }
     return obj;
+}
+
+static CCPoint rotateVec(float dx, float dy, float rotDeg) {
+    float rad = -CC_DEGREES_TO_RADIANS(rotDeg);
+    float c = std::cos(rad);
+    float s = std::sin(rad);
+    return { dx * c - dy * s, dx * s + dy * c };
+}
+
+static float normalToDeg(float nx, float ny) {
+    return CC_RADIANS_TO_DEGREES(std::atan2(nx, ny));
+}
+
+static bool isOrthogonalRot(float rotDeg) {
+    float m = std::fmod(std::abs(rotDeg), 90.f);
+    return (m < 1.f || m > 89.f);
 }
 
 static std::string encodeBase64(std::vector<uint8_t> const& data) {
@@ -75,62 +94,56 @@ std::string DecoratorEngine::buildAIPayload(
         return "";
     }
 
-    std::vector<matjson::Value> blocksJson;
-    size_t count = 0;
+    int solidCount = 0, slopeCount = 0, hazardCount = 0;
     for (auto* obj : CCArrayExt<GameObject*>(targets)) {
         if (!obj) continue;
-        std::string kind;
-        if (obj->m_objectType == GameObjectType::Solid) kind = "solid";
-        else if (obj->m_objectType == GameObjectType::Slope) kind = "slope";
-        else if (obj->m_objectType == GameObjectType::Hazard) kind = "hazard";
-        else continue;
-
-        auto pos = obj->getPosition();
-        blocksJson.push_back(matjson::makeObject({
-            {"t", kind},
-            {"x", std::round(pos.x * 10.f) / 10.f},
-            {"y", std::round(pos.y * 10.f) / 10.f},
-            {"r", std::round(obj->getRotation())},
-            {"fx", obj->isFlipX()},
-            {"fy", obj->isFlipY()}
-        }));
-
-        if (++count >= 160) break;
+        if (obj->m_objectType == GameObjectType::Solid) solidCount++;
+        else if (obj->m_objectType == GameObjectType::Slope) slopeCount++;
+        else if (obj->m_objectType == GameObjectType::Hazard) hazardCount++;
     }
 
-    if (blocksJson.empty()) {
+    if (solidCount + slopeCount + hazardCount == 0) {
         outError = "No hay bloques solidos, rampas o pinchos seleccionados.";
         return "";
     }
 
     std::string sysInstruction =
-        "Eres un creador experto de Geometry Dash 2.2091. Tu trabajo es generar decoracion creativa fusionando objetos reales sobre el layout dado.\n"
-        "REGLAS ESTRICTAS:\n"
-        "1. Responde UNICAMENTE con un objeto JSON valido sin markdown.\n"
-        "2. USA SOLO ESTOS IDS DE DECORACION SIN HITBOX:\n"
-        "   - Rellenos/Bloques: 211 (bloque plano), 1011 (gradiente), 1012 (gradiente 2), 1292 (panel oscuro), 507 (borde tech), 508 (detalle bloque)\n"
-        "   - Glows: 1888 (glow radial grande), 503 (glow direccional borde), 504 (glow esquina)\n"
-        "   - Lineas/Detalles: 1753, 1754, 1757 (lineas finas), 1886, 1887, 1889 (adornos glow), 1764, 1766, 1767 (particulas/nodos), 917, 472, 1107, 1830, 1853, 1629\n"
-        "3. Cada bloque 'solid' mide 30x30 unidades centrado en (x,y). Fusiona varios objetos (base + detalle + borde + glow) sobre las coordenadas dadas y pon decoracion ambiental en bordes sin bloquear el camino.\n"
-        "4. Formato JSON exacto:\n"
+        "Eres director de arte de Geometry Dash 2.2091. Analiza la imagen de referencia (si hay) y la peticion del usuario, y devuelve UNICAMENTE una receta JSON para que el motor construya el estilo en todo el tramo.\n"
+        "IDS PERMITIDOS (sin hitbox):\n"
+        "- fillID (relleno bloque 30x30): 211 (plano), 1011 (gradiente), 1012 (gradiente 2), 1292 (panel oscuro)\n"
+        "- edgeID (linea borde): 1753 (linea gruesa), 1754 (linea fina), 1757 (linea doble), 507 (borde tech)\n"
+        "- interiorID (detalle adentro del bloque): 1764 (cruz/nodo), 1766, 1767, 1887 (adornito), 1886, 1889, 508, 1107, 1830, 1853, 1629, 917, 472\n"
+        "- cornerID (esquinas exteriores): 1887, 1764, 504, 1886, 508\n"
+        "DEVUELVE EXACTAMENTE ESTE JSON:\n"
         "{\n"
         "  \"colors\": {\n"
         "    \"1000\": {\"r\":0,\"g\":0,\"b\":0,\"blend\":false,\"op\":1.0},\n"
-        "    \"101\": {\"r\":15,\"g\":15,\"b\":25,\"blend\":false,\"op\":1.0},\n"
-        "    \"102\": {\"r\":0,\"g\":220,\"b\":180,\"blend\":false,\"op\":1.0},\n"
-        "    \"103\": {\"r\":80,\"g\":255,\"b\":220,\"blend\":true,\"op\":0.65},\n"
-        "    \"104\": {\"r\":0,\"g\":180,\"b\":255,\"blend\":true,\"op\":0.30}\n"
+        "    \"101\": {\"r\":20,\"g\":20,\"b\":25,\"blend\":false,\"op\":1.0},\n"
+        "    \"102\": {\"r\":255,\"g\":255,\"b\":255,\"blend\":false,\"op\":1.0},\n"
+        "    \"103\": {\"r\":255,\"g\":255,\"b\":255,\"blend\":true,\"op\":0.45},\n"
+        "    \"104\": {\"r\":120,\"g\":120,\"b\":130,\"blend\":false,\"op\":1.0}\n"
         "  },\n"
-        "  \"objects\": [\n"
-        "    {\"id\":211,\"x\":105,\"y\":105,\"rot\":0,\"sx\":1.0,\"sy\":1.0,\"fx\":false,\"fy\":false,\"zl\":-3,\"zo\":-2,\"c1\":101,\"c2\":102,\"ng\":true}\n"
-        "  ]\n"
+        "  \"style\": {\n"
+        "    \"fillID\": 211,\n"
+        "    \"edgeID\": 1754,\n"
+        "    \"edgeScaleY\": 1.1,\n"
+        "    \"interiorID\": 1764,\n"
+        "    \"interiorScale\": 0.65,\n"
+        "    \"interiorRot\": 0,\n"
+        "    \"interiorStep\": 1,\n"
+        "    \"cornerID\": 1887,\n"
+        "    \"cornerScale\": 0.45,\n"
+        "    \"use3D\": true,\n"
+        "    \"bevelDist\": 5.0,\n"
+        "    \"useEdgeGlow\": true,\n"
+        "    \"useAmbientGlow\": false\n"
+        "  }\n"
         "}\n"
-        "Valores zl validos: -5 (B3), -3 (B2), -1 (B1), 1 (T1), 3 (T2). Genera entre 40 y 220 objetos bien compuestos.";
+        "Notas: 1000 es fondo, 101 relleno bloque, 102 bordes/detalles principales, 103 glow, 104 relieve 3D/acento secundario. Ajusta todos los colores e IDs exactamente al estilo pedido o mostrado en la imagen.";
 
     std::string fullText = sysInstruction + "\n\nPETICION DEL USUARIO: " +
-        (userPrompt.empty() ? std::string("Decora este tramo con un estilo moderno y contrastado") : userPrompt) +
-        (useGlow ? "\nGlow activado: SI." : "\nGlow activado: NO (pon ng:true en todo).") +
-        "\nLAYOUT SELECCIONADO:\n" + matjson::Value(blocksJson).dump(matjson::NO_INDENTATION);
+        (userPrompt.empty() ? std::string("Imita exactamente los colores, bordes y detalles de la imagen de referencia") : userPrompt) +
+        (useGlow ? "\nGlow permitido: SI." : "\nGlow permitido: NO (pon useEdgeGlow:false, useAmbientGlow:false).");
 
     std::vector<matjson::Value> parts;
     parts.push_back(matjson::makeObject({ {"text", fullText} }));
@@ -166,7 +179,7 @@ std::string DecoratorEngine::buildAIPayload(
         }},
         {"generationConfig", matjson::makeObject({
             {"responseMimeType", "application/json"},
-            {"temperature", 0.7}
+            {"temperature", 0.5}
         })}
     });
 
@@ -210,7 +223,6 @@ int DecoratorEngine::applyAIResponse(
         return 0;
     }
 
-    // Limpia posibles bloques markdown ```json ... ```
     auto firstBrace = aiText.find('{');
     auto lastBrace = aiText.rfind('}');
     if (firstBrace != std::string::npos && lastBrace != std::string::npos && lastBrace > firstBrace) {
@@ -225,7 +237,8 @@ int DecoratorEngine::applyAIResponse(
 
     auto aiJson = parsedAI.unwrap();
 
-    // Configurar colores devueltos por la IA
+    // 1. Configurar colores de la IA
+    ccColor3B bgCol = { 0, 0, 0 };
     if (aiJson.contains("colors") && aiJson["colors"].isObject()) {
         for (auto const& [key, val] : aiJson["colors"]) {
             int cid = 0;
@@ -235,63 +248,236 @@ int DecoratorEngine::applyAIResponse(
                 static_cast<GLubyte>(std::clamp<int>(val["g"].asInt().unwrapOr(255), 0, 255)),
                 static_cast<GLubyte>(std::clamp<int>(val["b"].asInt().unwrapOr(255), 0, 255))
             };
+            if (cid == 1000) bgCol = col;
             bool blend = val["blend"].asBool().unwrapOr(false);
             float op = static_cast<float>(std::clamp(val["op"].asDouble().unwrapOr(1.0), 0.05, 1.0));
             setupColorChannel(editor, cid, col, blend, op);
         }
     }
 
-    // Ocultar bloques del layout si el usuario activo la opcion
+    // 2. Leer receta de estilo
+    int fillID = 211;
+    int edgeID = 1754;
+    float edgeScaleY = 1.0f;
+    int interiorID = 1764;
+    float interiorScale = 0.65f;
+    float interiorRot = 0.f;
+    int interiorStep = 1;
+    int cornerID = 1887;
+    float cornerScale = 0.45f;
+    bool use3D = true;
+    float bevelDist = 5.f;
+    bool useEdgeGlow = useGlow;
+    bool useAmbientGlow = false;
+
+    if (aiJson.contains("style") && aiJson["style"].isObject()) {
+        auto st = aiJson["style"];
+        fillID = static_cast<int>(st["fillID"].asInt().unwrapOr(211));
+        edgeID = static_cast<int>(st["edgeID"].asInt().unwrapOr(1754));
+        edgeScaleY = static_cast<float>(std::clamp(st["edgeScaleY"].asDouble().unwrapOr(1.0), 0.5, 2.0));
+        interiorID = static_cast<int>(st["interiorID"].asInt().unwrapOr(1764));
+        interiorScale = static_cast<float>(std::clamp(st["interiorScale"].asDouble().unwrapOr(0.65), 0.2, 1.5));
+        interiorRot = static_cast<float>(st["interiorRot"].asDouble().unwrapOr(0.0));
+        interiorStep = std::max(1, static_cast<int>(st["interiorStep"].asInt().unwrapOr(1)));
+        cornerID = static_cast<int>(st["cornerID"].asInt().unwrapOr(1887));
+        cornerScale = static_cast<float>(std::clamp(st["cornerScale"].asDouble().unwrapOr(0.45), 0.2, 1.2));
+        use3D = st["use3D"].asBool().unwrapOr(true);
+        bevelDist = static_cast<float>(std::clamp(st["bevelDist"].asDouble().unwrapOr(5.0), 2.0, 9.0));
+        useEdgeGlow = useGlow && st["useEdgeGlow"].asBool().unwrapOr(true);
+        useAmbientGlow = useGlow && st["useAmbientGlow"].asBool().unwrapOr(false);
+    }
+
     if (hideLayout) {
         setupColorChannel(editor, 241, { 0, 0, 0 }, false, 0.f);
-        CCArray* targets = wholeLevel ? editor->m_objects : ui->getSelectedObjects();
-        if (targets) {
-            for (auto* obj : CCArrayExt<GameObject*>(targets)) {
-                if (obj && obj->m_objectType == GameObjectType::Solid) {
-                    applyLayering(obj, 1, ZLayer::B2, -15, true);
-                    if (obj->m_baseColor) obj->m_baseColor->m_colorID = 241;
-                    if (obj->m_detailColor) obj->m_detailColor->m_colorID = 241;
-                }
+    }
+
+    // 3. Construir la receta sobre TODOS los objetos seleccionados
+    CCArray* targets = wholeLevel ? editor->m_objects : ui->getSelectedObjects();
+    if (!targets || targets->count() == 0) {
+        outError = "No hay objetos seleccionados.";
+        return 0;
+    }
+
+    std::vector<GameObject*> solidBlocks;
+    std::vector<GameObject*> slopes;
+    std::vector<GameObject*> hazards;
+
+    float minX = std::numeric_limits<float>::max();
+    float maxY = std::numeric_limits<float>::lowest();
+    float refX = 0.f, refY = 0.f;
+    bool hasRef = false;
+
+    for (auto* obj : CCArrayExt<GameObject*>(targets)) {
+        if (!obj) continue;
+        auto pos = obj->getPosition();
+        minX = std::min(minX, pos.x);
+        maxY = std::max(maxY, pos.y);
+
+        if (obj->m_objectType == GameObjectType::Solid) {
+            if (!hasRef && isOrthogonalRot(obj->getRotation())) {
+                refX = pos.x;
+                refY = pos.y;
+                hasRef = true;
             }
+            solidBlocks.push_back(obj);
+        } else if (obj->m_objectType == GameObjectType::Slope) {
+            slopes.push_back(obj);
+        } else if (obj->m_objectType == GameObjectType::Hazard) {
+            hazards.push_back(obj);
+        }
+    }
+
+    if (solidBlocks.empty() && slopes.empty() && hazards.empty()) {
+        outError = "No hay bloques, rampas o pinchos seleccionados.";
+        return 0;
+    }
+
+    std::set<std::pair<int, int>> solidGrid;
+    for (auto* obj : solidBlocks) {
+        if (isOrthogonalRot(obj->getRotation())) {
+            auto pos = obj->getPosition();
+            solidGrid.insert({
+                static_cast<int>(std::round((pos.x - refX) / 30.f)),
+                static_cast<int>(std::round((pos.y - refY) / 30.f))
+            });
         }
     }
 
     int spawned = 0;
-    if (aiJson.contains("objects") && aiJson["objects"].isArray()) {
-        for (auto const& item : aiJson["objects"].asArray().unwrap()) {
-            int id = static_cast<int>(item["id"].asInt().unwrapOr(0));
-            float x = static_cast<float>(item["x"].asDouble().unwrapOr(0.0));
-            float y = static_cast<float>(item["y"].asDouble().unwrapOr(0.0));
-            if (id <= 0) continue;
+    auto addDecoObj = [&](int id, CCPoint pos, float rotDeg, float sx, float sy, int layerOff, ZLayer zl, int zo, int cid, bool noGlow) {
+        auto* d = createSafeDeco(editor, id, pos);
+        if (!d) d = createSafeDeco(editor, 211, pos);
+        if (!d) return;
+        d->setRotation(rotDeg);
+        d->setScaleX(sx);
+        d->setScaleY(sy);
+        applyLayering(d, 1 + layerOff, zl, zo, noGlow);
+        if (d->m_baseColor) d->m_baseColor->m_colorID = cid;
+        if (d->m_detailColor) d->m_detailColor->m_colorID = cid;
+        spawned++;
+    };
 
-            auto* d = createSafeDeco(editor, id, { x, y });
-            if (!d) continue;
+    int perimCount = 0;
+    for (auto* obj : solidBlocks) {
+        auto pos = obj->getPosition();
+        float rot = obj->getRotation();
+        bool ortho = isOrthogonalRot(rot);
+        int gx = static_cast<int>(std::round((pos.x - refX) / 30.f));
+        int gy = static_cast<int>(std::round((pos.y - refY) / 30.f));
 
-            d->setRotation(static_cast<float>(item["rot"].asDouble().unwrapOr(0.0)));
-            d->setScaleX(static_cast<float>(std::clamp(item["sx"].asDouble().unwrapOr(1.0), 0.1, 6.0)));
-            d->setScaleY(static_cast<float>(std::clamp(item["sy"].asDouble().unwrapOr(1.0), 0.1, 6.0)));
-            d->setFlipX(item["fx"].asBool().unwrapOr(false));
-            d->setFlipY(item["fy"].asBool().unwrapOr(false));
+        // Bloque base del layout (invisible si hideLayout, o coloreado en 101)
+        applyLayering(obj, 1, ZLayer::B2, -15, true);
+        int baseCol = hideLayout ? 241 : 101;
+        if (obj->m_baseColor) obj->m_baseColor->m_colorID = baseCol;
+        if (obj->m_detailColor) obj->m_detailColor->m_colorID = baseCol;
 
-            int zl = static_cast<int>(item["zl"].asInt().unwrapOr(-1));
-            int zo = static_cast<int>(item["zo"].asInt().unwrapOr(0));
-            bool ng = !useGlow ? true : item["ng"].asBool().unwrapOr(false);
-            applyLayering(d, 2, static_cast<ZLayer>(zl), zo, ng);
+        // Relleno sólido completo en cada bloque
+        addDecoObj(fillID, pos, ortho ? 0.f : rot, 1.0f, 1.0f, 0, ZLayer::B2, -5, 101, true);
 
-            int c1 = static_cast<int>(item["c1"].asInt().unwrapOr(101));
-            int c2 = static_cast<int>(item["c2"].asInt().unwrapOr(102));
-            if (d->m_baseColor && c1 > 0) d->m_baseColor->m_colorID = c1;
-            if (d->m_detailColor && c2 > 0) d->m_detailColor->m_colorID = c2;
+        bool hasTop    = ortho && solidGrid.count({ gx, gy + 1 });
+        bool hasBottom = ortho && solidGrid.count({ gx, gy - 1 });
+        bool hasLeft   = ortho && solidGrid.count({ gx - 1, gy });
+        bool hasRight  = ortho && solidGrid.count({ gx + 1, gy });
+        bool isInterior = hasTop && hasBottom && hasLeft && hasRight;
 
-            spawned++;
+        // Relieve 3D externo
+        if (use3D && !isInterior) {
+            float bx = (!hasRight) ? bevelDist : ((!hasLeft) ? -bevelDist : bevelDist * 0.7f);
+            float by = (!hasBottom) ? -bevelDist : ((!hasTop) ? bevelDist : -bevelDist * 0.7f);
+            addDecoObj(211, { pos.x + bx, pos.y + by }, ortho ? 0.f : rot, 1.0f, 1.0f, 0, ZLayer::B2, -10, 104, true);
+        }
+
+        // Detalle interior según step de la receta IA
+        if ((std::abs(gx) % interiorStep == 0) && (std::abs(gy) % interiorStep == 0)) {
+            addDecoObj(interiorID, pos, (ortho ? 0.f : rot) + interiorRot, interiorScale, interiorScale, 1, ZLayer::B1, 2, 102, !useGlow);
+        }
+
+        // Bordes exteriores únicamente en caras expuestas
+        if (!isInterior) {
+            perimCount++;
+            auto addFace = [&](float wx, float wy) {
+                float faceDeg = normalToDeg(wx, wy);
+                addDecoObj(edgeID, { pos.x + wx * 14.2f, pos.y + wy * 14.2f }, faceDeg, 1.0f, edgeScaleY, 2, ZLayer::T1, 10, 102, true);
+                if (useEdgeGlow) {
+                    addDecoObj(503, { pos.x + wx * 15.f, pos.y + wy * 15.f }, faceDeg, 1.05f, 1.15f, 3, ZLayer::T1, 18, 103, false);
+                }
+            };
+
+            if (!ortho) {
+                auto nTop = rotateVec(0.f, 1.f, rot);
+                addFace(nTop.x, nTop.y);
+            } else {
+                if (!hasTop)    addFace(0.f, 1.f);
+                if (!hasBottom) addFace(0.f, -1.f);
+                if (!hasLeft)   addFace(-1.f, 0.f);
+                if (!hasRight)  addFace(1.f, 0.f);
+
+                auto addCorner = [&](float cx, float cy) {
+                    addDecoObj(cornerID, { pos.x + cx * 10.f, pos.y + cy * 10.f }, 45.f, cornerScale, cornerScale, 2, ZLayer::T1, 12, 102, !useGlow);
+                };
+                if (!hasTop && !hasLeft)     addCorner(-1.f, 1.f);
+                if (!hasTop && !hasRight)    addCorner(1.f, 1.f);
+                if (!hasBottom && !hasLeft)  addCorner(-1.f, -1.f);
+                if (!hasBottom && !hasRight) addCorner(1.f, -1.f);
+            }
+
+            if (useAmbientGlow && (perimCount % 6 == 0)) {
+                addDecoObj(1888, pos, 0.f, 2.4f, 2.4f, 4, ZLayer::T1, 20, 103, false);
+            }
         }
     }
 
+    // Rampas (Slopes) con ángulo exacto
+    for (auto* sl : slopes) {
+        auto pos = sl->getPosition();
+        float rot = sl->getRotation();
+        auto sz = sl->getContentSize();
+        float w = (sz.width > 8.f) ? sz.width : 30.f;
+        float h = (sz.height > 8.f) ? sz.height : 30.f;
+
+        float lnx = -h, lny = w;
+        if (sl->isFlipX()) lnx = -lnx;
+        if (sl->isFlipY()) lny = -lny;
+
+        auto n = rotateVec(lnx, lny, rot);
+        float len = std::hypot(n.x, n.y);
+        float ux = (len > 0.001f) ? (n.x / len) : 0.f;
+        float uy = (len > 0.001f) ? (n.y / len) : 1.f;
+        float slopeDeg = normalToDeg(ux, uy);
+        float hypScale = std::hypot(w, h) / 30.f;
+
+        applyLayering(sl, 1, ZLayer::B2, -4, true);
+        if (sl->m_baseColor) sl->m_baseColor->m_colorID = 101;
+        if (sl->m_detailColor) sl->m_detailColor->m_colorID = 102;
+
+        addDecoObj(edgeID, pos, slopeDeg, hypScale, edgeScaleY, 2, ZLayer::T1, 10, 102, true);
+        if (useEdgeGlow) {
+            addDecoObj(503, { pos.x + ux * 12.f, pos.y + uy * 12.f }, slopeDeg, hypScale * 1.05f, 1.15f, 3, ZLayer::T1, 18, 103, false);
+        }
+        spawned++;
+    }
+
+    // Pinchos / Sierras (Hazards)
+    for (auto* hz : hazards) {
+        applyLayering(hz, 2, ZLayer::T1, 8, !useGlow);
+        if (hz->m_baseColor) hz->m_baseColor->m_colorID = 101;
+        if (hz->m_detailColor) hz->m_detailColor->m_colorID = 102;
+        spawned++;
+    }
+
+    // Trigger de Color BG al inicio del tramo
     if (spawned > 0) {
+        float triggerX = std::max(0.f, minX - 30.f);
+        if (auto* bg = static_cast<EffectGameObject*>(editor->createObject(899, { triggerX, maxY + 150.f }, false))) {
+            bg->m_triggerTargetColor = bgCol;
+            bg->m_targetGroupID = 1000;
+            bg->m_duration = 0.25f;
+            applyLayering(bg, 5, ZLayer::T1, 1, true);
+        }
         editor->updateOptions();
         ui->updateButtons();
     } else {
-        outError = "La IA no genero objetos decorativos validos.";
+        outError = "No se pudo decorar el tramo.";
     }
 
     return spawned;
