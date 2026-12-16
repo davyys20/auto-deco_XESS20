@@ -1,18 +1,37 @@
-"gemini-api-key": {
-            "type": "string",
-            "name": "Gemini API Key",
-            "description": "Pega tu API Key gratuita de Google AI Studio (aistudio.google.com)",
-            "default": ""
-        },
-        "gemini-model": {
-            "type": "string",
-            "name": "Modelo Gemini",
-            "description": "Modelo a usar (recomendado: gemini-2.5-flash)",
-            "default": "gemini-2.5-flash"
-        },
-        "reference-image": {
-            "type": "file",
-            "name": "Imagen de Referencia",
-            "description": "Imagen opcional del estilo que quieres que la IA imite (PNG/JPG)",
-            "default": ""
-        }
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"version": "v1.0.0",
+	"id": "xess20.auto-decorator",
+	"name": "Auto Decorator",
+	"developer": "XESS20",
+	"description": "Decorador automatico con IA para Geometry Dash 2.2091",
+	"settings": {
+		"open-menu-keybind": {
+			"type": "keybind",
+			"name": "Abrir Menu Auto Decorator",
+			"description": "Tecla para abrir el menu dentro del editor",
+			"default": "Plus"
+		},
+		"gemini-api-key": {
+			"type": "string",
+			"name": "Gemini API Key",
+			"description": "Pega tu API Key gratuita de Google AI Studio (aistudio.google.com)",
+			"default": ""
+		},
+		"gemini-model": {
+			"type": "string",
+			"name": "Modelo Gemini",
+			"description": "Modelo a usar (recomendado: gemini-2.5-flash)",
+			"default": "gemini-2.5-flash"
+		},
+		"reference-image": {
+			"type": "file",
+			"name": "Imagen de Referencia",
+			"description": "Imagen opcional del estilo que quieres que la IA imite (PNG/JPG)",
+			"default": ""
+		}
+	}
+}
