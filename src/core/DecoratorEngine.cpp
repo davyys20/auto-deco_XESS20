@@ -16,7 +16,7 @@ static std::vector<SavedPrefab> s_prefabs;
 static bool s_prefabsLoaded = false;
 
 static std::filesystem::path getPrefabsFilePath() {
-    auto dir = Mod::get()->getSaveDir();
+    std::filesystem::path dir(Mod::get()->getSaveDir().string());
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir / "prefabs_v1.dat";
