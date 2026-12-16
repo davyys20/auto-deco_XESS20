@@ -1,20 +1,23 @@
 #pragma once
 #include <Geode/Geode.hpp>
-#include <Geode/ui/ScrollLayer.hpp>
-#include "../styles/StylePresets.hpp"
+#include <Geode/utils/web.hpp>
 
 class DecoratorPopup : public geode::Popup {
 protected:
     EditorUI* m_editorUI = nullptr;
-    StyleConfig m_config;
-    int m_selectedPrefabIndex = -1;
-    cocos2d::CCLabelBMFont* m_styleLabel = nullptr;
-    geode::ScrollLayer* m_scroll = nullptr;
-    CCMenuItemSpriteExtra* m_deleteBtn = nullptr;
+    geode::TextInput* m_promptInput = nullptr;
+    cocos2d::CCLabelBMFont* m_statusLabel = nullptr;
+    CCMenuItemSpriteExtra* m_generateBtn = nullptr;
+    geode::async::TaskHolder<geode::utils::web::WebResponse> m_aiTask;
+
+    bool m_useGlow = true;
+    bool m_hideLayout = false;
+    bool m_wholeLevel = false;
+    bool m_useRefImage = false;
+    bool m_isBusy = false;
 
     bool init(EditorUI* ui);
-    void rebuildList();
-    void updateStyleUI();
+    void onGenerateAI(CCObject*);
 
 public:
     static DecoratorPopup* create(EditorUI* ui);
