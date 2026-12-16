@@ -120,7 +120,6 @@ void DecoratorPopup::onGenerateAI(CCObject*) {
     auto req = web::WebRequest();
     req.header("Content-Type", "application/json");
     req.bodyString(payload);
-    req.timeout(std::chrono::seconds(45));
 
     m_aiTask.spawn(
         "Auto Decorator AI",
