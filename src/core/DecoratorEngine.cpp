@@ -104,7 +104,6 @@ int DecoratorEngine::convertImageToGD(
         return 0;
     }
 
-    // Re-muestreo a grilla interna rapida (max 72px de ancho)
     int gridW = std::min(72, origW);
     int gridH = std::max(1, static_cast<int>(std::round(static_cast<float>(gridW) * origH / origW)));
     if (gridH > 72) {
@@ -133,7 +132,6 @@ int DecoratorEngine::convertImageToGD(
     }
     img->release();
 
-    // Centro donde colocar el arte (centro de seleccion o centro de pantalla en el editor)
     CCPoint originPos = { 300.f, 150.f };
     if (CCArray* sel = ui->getSelectedObjects(); sel && sel->count() > 0) {
         float sx = 0.f, sy = 0.f;
@@ -144,13 +142,12 @@ int DecoratorEngine::convertImageToGD(
             sy += o->getPositionY();
             n++;
         }
-        if (n > 0) originPos = { sx / n, sy / n };
+        if (n > 0) originPos = CCPoint{ sx / n, sy / n };
     } else if (editor->m_objectLayer) {
         auto win = CCDirector::sharedDirector()->getWinSize();
         originPos = editor->m_objectLayer->convertToNodeSpace({ win.width * 0.5f, win.height * 0.5f });
     }
 
-    // Cuantizar paleta de la imagen a 48 canales reales (201..248)
     struct PaletteEntry { uint8_t r, g, b; int channel; };
     std::vector<PaletteEntry> palette;
 
@@ -176,7 +173,6 @@ int DecoratorEngine::convertImageToGD(
         return ch;
     };
 
-    // Algoritmo greedy de figuras rotadas (rectangulos 211 + glows 1888)
     std::mt19937 rng(1337);
     std::uniform_int_distribution<int> distX(0, gridW - 1);
     std::uniform_int_distribution<int> distY(0, gridH - 1);
@@ -192,7 +188,6 @@ int DecoratorEngine::convertImageToGD(
     int budget = std::clamp(maxObjects, 40, 900);
 
     for (int iter = 0; iter < budget; ++iter) {
-        // Busca un punto donde todavia haya diferencia grande con la imagen objetivo
         int bestSeedX = -1, bestSeedY = -1;
         int maxErr = -1;
         for (int tries = 0; tries < 28; ++tries) {
@@ -210,7 +205,6 @@ int DecoratorEngine::convertImageToGD(
         }
         if (bestSeedX < 0 || maxErr < 35) break;
 
-        // Probar varias cajas rotadas alrededor del punto con mayor error
         float bestScore = -1.f;
         float bestCx = float(bestSeedX), bestCy = float(bestSeedY);
         float bestW = 2.f, bestH = 2.f, bestRot = 0.f;
@@ -265,7 +259,7 @@ int DecoratorEngine::convertImageToGD(
                         auto const& tp = target[py * gridW + px];
                         auto const& cp = canvas[py * gridW + px];
                         if (tp.a < 45) {
-                            gain -= 120.f; // penaliza salirse de la silueta transparente
+                            gain -= 120.f;
                         } else {
                             int before = std::abs(int(tp.r) - cp.r) + std::abs(int(tp.g) - cp.g) + std::abs(int(tp.b) - cp.b) + (cp.a == 0 ? 255 : 0);
                             int after = std::abs(int(tp.r) - avgCol.r) + std::abs(int(tp.g) - avgCol.g) + std::abs(int(tp.b) - avgCol.b);
@@ -288,7 +282,6 @@ int DecoratorEngine::convertImageToGD(
 
         if (bestScore <= 0.f) continue;
 
-        // Pintar en canvas interno
         float rad = CC_DEGREES_TO_RADIANS(bestRot);
         float cosA = std::cos(rad), sinA = std::sin(rad);
         int minPX = std::max(0, static_cast<int>(bestCx - std::max(bestW, bestH)));
@@ -308,7 +301,6 @@ int DecoratorEngine::convertImageToGD(
             }
         }
 
-        // Convertir a coordenadas de GD (en Cocos Y crece hacia arriba, en imagen hacia abajo)
         float wx = originPos.x + (bestCx - gridW * 0.5f) * pixToWorldX;
         float wy = originPos.y + ((gridH * 0.5f) - bestCy) * pixToWorldY;
         float sx = std::max(0.08f, (bestW * pixToWorldX) / 30.f);
@@ -527,7 +519,6 @@ int DecoratorEngine::decorateWithModules(EditorUI* ui, bool hideLayout, bool use
     CCArray* targets = wholeLevel ? editor->m_objects : ui->getSelectedObjects();
     if (!targets || targets->count() == 0) return 0;
 
-    // Mapear colores de los 3 módulos a canales 201..248
     std::map<int, int> colorMap[3];
     int nextCh = 201;
     for (int slot = 0; slot < 3; ++slot) {
@@ -609,12 +600,10 @@ int DecoratorEngine::decorateWithModules(EditorUI* ui, bool hideLayout, bool use
             if (obj->m_detailColor) obj->m_detailColor->m_colorID = 249;
         }
 
-        // 0: Relleno en cada bloque sólido
         if (!s_modules[0].objects.empty()) {
             spawnModuleAt(0, pos, ortho ? 0.f : rot);
         }
 
-        // 1: Borde solo en caras expuestas (rotado según la cara)
         if (!s_modules[1].objects.empty()) {
             bool hasTop    = ortho && solidGrid.count({ gx, gy + 1 });
             bool hasBottom = ortho && solidGrid.count({ gx, gy - 1 });
@@ -629,7 +618,6 @@ int DecoratorEngine::decorateWithModules(EditorUI* ui, bool hideLayout, bool use
                 if (!hasLeft)   spawnModuleAt(1, { pos.x - 12.f, pos.y }, -90.f);
                 if (!hasRight)  spawnModuleAt(1, { pos.x + 12.f, pos.y }, 90.f);
 
-                // 2: Adorno en esquinas exteriores
                 if (!s_modules[2].objects.empty()) {
                     if (!hasTop && !hasLeft)     spawnModuleAt(2, { pos.x - 12.f, pos.y + 12.f }, 0.f);
                     if (!hasTop && !hasRight)    spawnModuleAt(2, { pos.x + 12.f, pos.y + 12.f }, 90.f);
