@@ -46,8 +46,9 @@ bool DecoratorPopup::init(EditorUI* ui) {
     m_mainLayer->addChild(listBg);
 
     auto* scroll = ScrollLayer::create(listSize);
-    scroll->setPosition(listCenter - listSize / 2.f);
-    scroll->m_contentLayer->setLayout(
+    scroll->ignoreAnchorPointForPosition(false);
+    scroll->setAnchorPoint({ 0.5f, 0.5f });
+    scroll->setPosition(listCenter);
         ColumnLayout::create()
             ->setGap(4.f)
             ->setAxisReverse(true)
