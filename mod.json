@@ -1,22 +1,18 @@
-{
-  "geode": "6.1.0",
-  "gd": {
-    "win": "2.2091"
-  },
-  "id": "davyys20.auto-decorator",
-  "name": "Auto Decorator",
-  "version": "v1.0.0",
-  "developer": "davyys20",
-  "description": "Decorador automático por estilos, capas, glow y triggers para el editor.",
-  "dependencies": {
-    "geode.node-ids": ">=v1.23.3"
-  },
-  "settings": {
-    "open-menu-keybind": {
-      "type": "keybind",
-      "name": "Abrir Auto Decorator",
-      "description": "Atajo para abrir el panel del decorador en el editor.",
-      "default": "Plus"
-    }
-  }
-}
+"gemini-api-key": {
+            "type": "string",
+            "name": "Gemini API Key",
+            "description": "Pega tu API Key gratuita de Google AI Studio (aistudio.google.com)",
+            "default": ""
+        },
+        "gemini-model": {
+            "type": "string",
+            "name": "Modelo Gemini",
+            "description": "Modelo a usar (recomendado: gemini-2.5-flash)",
+            "default": "gemini-2.5-flash"
+        },
+        "reference-image": {
+            "type": "file",
+            "name": "Imagen de Referencia",
+            "description": "Imagen opcional del estilo que quieres que la IA imite (PNG/JPG)",
+            "default": ""
+        }
