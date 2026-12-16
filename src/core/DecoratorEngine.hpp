@@ -5,6 +5,7 @@
 class DecoratorEngine {
 public:
     static int decorate(EditorUI* ui, StyleConfig const& config);
+    static int exportTemplateToClipboard(EditorUI* ui);
 
 private:
     static void applyLayering(GameObject* obj, int editorLayer, ZLayer zLayer, int zOrder, bool noGlow);
