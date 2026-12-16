@@ -1,5 +1,7 @@
 #include "DecoratorPopup.hpp"
 #include "../core/DecoratorEngine.hpp"
+#include <Geode/ui/ScrollLayer.hpp>
+#include <Geode/ui/General.hpp>
 
 using namespace geode::prelude;
 
@@ -32,34 +34,47 @@ bool DecoratorPopup::init(EditorUI* ui) {
     m_styleLabel->setPosition({ winSize.width / 2.f, winSize.height - 46.f });
     m_mainLayer->addChild(m_styleLabel);
 
-    // --- LISTA DESLIZABLE DE 50 ESTILOS (IZQUIERDA) ---
+    // --- LISTA DESLIZABLE DE 50 ESTILOS BIEN ENCUADRADA ---
+    CCSize listSize = { 205.f, 170.f };
+    CCPoint listCenter = { 120.f, 142.f };
+
     auto* listBg = CCScale9Sprite::create("square02b_001.png");
     listBg->setColor({ 0, 0, 0 });
-    listBg->setOpacity(95);
-    listBg->setContentSize({ 205.f, 175.f });
-    listBg->setPosition({ 118.f, 142.f });
+    listBg->setOpacity(110);
+    listBg->setContentSize(listSize);
+    listBg->setPosition(listCenter);
     m_mainLayer->addChild(listBg);
 
-    auto* scroll = ScrollLayer::create({ 200.f, 170.f });
-    scroll->setPosition({ 18.f, 57.f });
+    auto* scroll = ScrollLayer::create(listSize);
+    scroll->setPosition(listCenter - listSize / 2.f);
+    scroll->m_contentLayer->setLayout(
+        ColumnLayout::create()
+            ->setGap(4.f)
+            ->setAxisReverse(true)
+            ->setAxisAlignment(AxisAlignment::End)
+            ->setAutoGrowAxis(listSize.height)
+    );
     m_mainLayer->addChild(scroll);
 
+    auto* borders = ListBorders::create();
+    borders->setContentSize(listSize);
+    borders->setPosition(listCenter);
+    m_mainLayer->addChild(borders);
+
     auto const& presets = getAllStylePresets();
-    float rowH = 28.f;
-    float totalH = std::max(170.f, presets.size() * rowH);
-    scroll->m_contentLayer->setContentSize({ 200.f, totalH });
-
-    auto* listMenu = CCMenu::create();
-    listMenu->setPosition({ 0.f, 0.f });
-    listMenu->setContentSize({ 200.f, totalH });
-    scroll->m_contentLayer->addChild(listMenu);
-
     for (size_t i = 0; i < presets.size(); ++i) {
         auto const& p = presets[i];
-        float y = totalH - (i + 0.5f) * rowH;
+
+        auto* rowNode = CCNode::create();
+        rowNode->setContentSize({ listSize.width, 26.f });
+
+        auto* rowMenu = CCMenu::create();
+        rowMenu->setPosition({ 0.f, 0.f });
+        rowMenu->setContentSize(rowNode->getContentSize());
+        rowNode->addChild(rowMenu);
 
         auto* rowBg = CCScale9Sprite::create("GJ_button_04.png");
-        rowBg->setContentSize({ 192.f, 24.f });
+        rowBg->setContentSize({ listSize.width - 12.f, 24.f });
 
         auto* btn = CCMenuItemExt::createSpriteExtra(rowBg, [this, i](CCObject*) {
             bool prevGlow = m_config.useGlow;
@@ -73,14 +88,13 @@ bool DecoratorPopup::init(EditorUI* ui) {
             m_config.use3DBevel = prev3D;
             this->updateStyleUI();
         });
-        btn->setPosition({ 100.f, y });
-        listMenu->addChild(btn);
+        btn->setPosition({ listSize.width / 2.f, 13.f });
+        rowMenu->addChild(btn);
 
-        // Muestra visual de colores (Base, Borde, Glow, Fondo)
         auto addSwatch = [&](ccColor3B c, float x) {
             auto* sq = CCSprite::create("square02b_001.png");
             sq->setColor(c);
-            sq->setScale(0.11f);
+            sq->setScale(0.10f);
             sq->setPosition({ x, 12.f });
             rowBg->addChild(sq);
         };
@@ -94,7 +108,11 @@ bool DecoratorPopup::init(EditorUI* ui) {
         nameLbl->limitLabelWidth(135.f, 0.32f, 0.15f);
         nameLbl->setPosition({ 48.f, 12.f });
         rowBg->addChild(nameLbl);
+
+        scroll->m_contentLayer->addChild(rowNode);
     }
+
+    scroll->m_contentLayer->updateLayout();
     scroll->moveToTop();
 
     // --- OPCIONES (DERECHA) ---
@@ -103,13 +121,13 @@ bool DecoratorPopup::init(EditorUI* ui) {
             cb(!sender->isToggled());
         });
         tog->toggle(initial);
-        tog->setPosition({ 248.f, y });
+        tog->setPosition({ 252.f, y });
         menu->addChild(tog);
 
         auto* lbl = CCLabelBMFont::create(label, "bigFont.fnt");
         lbl->setAnchorPoint({ 0.f, 0.5f });
         lbl->setScale(0.38f);
-        lbl->setPosition({ 268.f, y });
+        lbl->setPosition({ 272.f, y });
         m_mainLayer->addChild(lbl);
     };
 
