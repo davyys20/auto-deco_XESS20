@@ -265,7 +265,7 @@ int DecoratorEngine::capturePrefabFromSelection(EditorUI* ui) {
         }
     }
 
-    size_t limit = std::min<size_t>(decoObjs.size(), 600);
+    size_t limit = std::min<size_t>(decoObjs.size(), 1500);
     for (size_t i = 0; i < limit; ++i) {
         auto* obj = decoObjs[i];
         auto pos = obj->getPosition();
@@ -415,8 +415,8 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
     auto* createdObjs = CCArray::create();
     int spawnedCount = 0;
 
-    float stepX = std::max(60.f, prefab.width * 0.85f);
-    float stepY = std::max(60.f, prefab.height * 0.85f);
+    float stepX = std::max(60.f, prefab.width);
+    float stepY = std::max(60.f, prefab.height);
 
     for (auto const& isl : islands) {
         float islW = isl.maxX - isl.minX;
@@ -441,9 +441,25 @@ int DecoratorEngine::stampPrefab(EditorUI* ui, int prefabIndex, StyleConfig cons
                     float dy = po.dy;
                     CCPoint spawnPos = { tileCX + dx, tileCY + dy };
 
-                    if (spawnPos.x < isl.minX - 24.f || spawnPos.x > isl.maxX + 24.f ||
-                        spawnPos.y < isl.minY - 24.f || spawnPos.y > isl.maxY + 24.f) {
-                        continue;
+                    // Verifica celda exacta en la isla para nunca invadir huecos de aire
+                    int sgx = static_cast<int>(std::round((spawnPos.x - refX) / 30.f));
+                    int sgy = static_cast<int>(std::round((spawnPos.y - refY) / 30.f));
+                    bool insideBlock = isl.cells.count({ sgx, sgy }) > 0;
+                    if (!insideBlock) {
+                        // Permite solo bordes/glow pegados a una cara de un bloque real (<= 16px)
+                        bool nearEdge = false;
+                        for (int ox = -1; ox <= 1 && !nearEdge; ++ox) {
+                            for (int oy = -1; oy <= 1 && !nearEdge; ++oy) {
+                                if (isl.cells.count({ sgx + ox, sgy + oy })) {
+                                    float bx = refX + (sgx + ox) * 30.f;
+                                    float by = refY + (sgy + oy) * 30.f;
+                                    if (std::abs(spawnPos.x - bx) <= 22.f && std::abs(spawnPos.y - by) <= 22.f) {
+                                        nearEdge = true;
+                                    }
+                                }
+                            }
+                        }
+                        if (!nearEdge) continue;
                     }
 
                     auto* d = createSafeDeco(editor, po.objectID, spawnPos);
@@ -684,236 +700,3 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         auto* obj = solidBlocks[idx];
         auto pos = obj->getPosition();
         float rot = obj->getRotation();
-        bool ortho = isOrthogonalRot(rot);
-        int gx = static_cast<int>(std::round((pos.x - refX) / 30.f));
-        int gy = static_cast<int>(std::round((pos.y - refY) / 30.f));
-        bool ceiling = isCeiling(pos);
-
-        applyLayering(obj, config.baseEditorLayer, ZLayer::B2, -8, true);
-        if (obj->m_baseColor) obj->m_baseColor->m_colorID = 101;
-        if (obj->m_detailColor) obj->m_detailColor->m_colorID = 102;
-
-        addDecoObj(211, pos, ortho ? 0.f : rot, 1.0f, 1.0f, 0, ZLayer::B2, -4, 101, true);
-
-        bool hasTop    = ortho && solidGrid.count({ gx, gy + 1 });
-        bool hasBottom = ortho && solidGrid.count({ gx, gy - 1 });
-        bool hasLeft   = ortho && solidGrid.count({ gx - 1, gy });
-        bool hasRight  = ortho && solidGrid.count({ gx + 1, gy });
-        bool isInterior = hasTop && hasBottom && hasLeft && hasRight;
-
-        if (config.use3DBevel && !isInterior) {
-            float bx = (!hasRight) ? 5.f : ((!hasLeft) ? -4.f : 4.f);
-            float by = (!hasBottom) ? -5.f : ((!hasTop) ? 4.f : -4.f);
-            addDecoObj(211, { pos.x + bx, pos.y + by }, ortho ? 0.f : rot, 1.0f, 1.0f, 0, ZLayer::B2, -12, 102, true);
-        }
-
-        bool patternHit = ((gx & 1) == 0 && (gy & 1) == 0);
-        if (isInterior) {
-            if (patternHit) {
-                if (arch == ThemeArch::TechElectric) {
-                    addDecoObj(config.accentObjID, pos, ((gx + gy) % 4 == 0) ? 0.f : 90.f, 0.85f, 0.85f, 1, ZLayer::B1, 2, 102, true);
-                } else if (arch == ThemeArch::HeavyIndustrial) {
-                    addDecoObj(config.accentObjID, pos, 45.f, 0.9f, 0.9f, 1, ZLayer::B1, 2, 102, true);
-                } else {
-                    if (config.useGlow && ((gx + gy) % 4 == 0)) {
-                        addDecoObj(config.radialGlowID, pos, 0.f, 1.8f, 1.8f, 1, ZLayer::B1, 1, 104, false);
-                    }
-                }
-            }
-        } else {
-            perimeterCounter++;
-            auto addExposedEdge = [&](float wx, float wy) {
-                float faceDeg = normalToDeg(wx, wy);
-                addDecoObj(config.lineDetailID, { pos.x + wx * 14.5f, pos.y + wy * 14.5f }, faceDeg, 1.0f, 0.85f, 2, ZLayer::T1, 10, 102, true);
-                if (config.useGlow) {
-                    int glowCid = (arch == ThemeArch::CosmicAbyssal) ? 104 : 103;
-                    float glowDepth = (arch == ThemeArch::HeavyIndustrial) ? 1.35f : 1.15f;
-                    addDirectionalGlow(pos, wx, wy, 15.f, 1.05f, glowDepth, glowCid, 18);
-                }
-            };
-
-            if (!ortho) {
-                auto nTop = rotateVec(0.f, 1.f, rot);
-                addExposedEdge(nTop.x, nTop.y);
-            } else {
-                if (!hasTop)    addExposedEdge(0.f, 1.f);
-                if (!hasBottom) addExposedEdge(0.f, -1.f);
-                if (!hasLeft)   addExposedEdge(-1.f, 0.f);
-                if (!hasRight)  addExposedEdge(1.f, 0.f);
-
-                auto addCornerAccent = [&](float cx, float cy) {
-                    if (arch == ThemeArch::CosmicAbyssal) return;
-                    addDecoObj(config.accentObjID, { pos.x + cx * 10.f, pos.y + cy * 10.f }, 45.f, 0.45f, 0.45f, 2, ZLayer::T1, 12, 102, !config.useGlow);
-                };
-                if (!hasTop && !hasLeft)     addCornerAccent(-1.f, 1.f);
-                if (!hasTop && !hasRight)    addCornerAccent(1.f, 1.f);
-                if (!hasBottom && !hasLeft)  addCornerAccent(-1.f, -1.f);
-                if (!hasBottom && !hasRight) addCornerAccent(1.f, -1.f);
-            }
-
-            if (config.useGlow && (perimeterCounter % 7 == 0)) {
-                addDecoObj(config.radialGlowID, pos, 0.f, 2.6f, 2.6f, 4, ZLayer::T1, 22, 104, false);
-            }
-
-            bool openOuter = ortho ? (ceiling ? !hasTop : !hasBottom) : true;
-            if (openOuter && (perimeterCounter % 5 == 0)) {
-                float airDy = ceiling ? 46.f : -46.f;
-                CCPoint airPos = ortho ? CCPoint{ pos.x, pos.y + airDy } : (pos + rotateVec(0.f, airDy, rot));
-                int airGx = static_cast<int>(std::round((airPos.x - refX) / 30.f));
-                int airGy = static_cast<int>(std::round((airPos.y - refY) / 30.f));
-                if (!solidGrid.count({ airGx, airGy })) {
-                    float airScale = (arch == ThemeArch::TechElectric) ? 0.50f : 0.60f;
-                    addDecoObj(config.airDecoID, airPos, (arch == ThemeArch::TechElectric) ? 45.f : 0.f, airScale, airScale, 3, ZLayer::T1, 14, 103, !config.useGlow);
-                }
-            }
-        }
-    }
-
-    for (size_t idx = 0; idx < slopes.size(); ++idx) {
-        auto* sl = slopes[idx];
-        auto pos = sl->getPosition();
-        float rot = sl->getRotation();
-        auto sz = sl->getContentSize();
-        float w = (sz.width > 8.f) ? sz.width : 30.f;
-        float h = (sz.height > 8.f) ? sz.height : 30.f;
-
-        float lnx = -h, lny = w;
-        if (sl->isFlipX()) lnx = -lnx;
-        if (sl->isFlipY()) lny = -lny;
-
-        auto n = rotateVec(lnx, lny, rot);
-        float len = std::hypot(n.x, n.y);
-        float ux = (len > 0.001f) ? (n.x / len) : 0.f;
-        float uy = (len > 0.001f) ? (n.y / len) : 1.f;
-        float slopeDeg = normalToDeg(ux, uy);
-        float hypScale = std::hypot(w, h) / 30.f;
-
-        applyLayering(sl, config.baseEditorLayer, ZLayer::B2, -4, true);
-        if (sl->m_baseColor) sl->m_baseColor->m_colorID = 101;
-        if (sl->m_detailColor) sl->m_detailColor->m_colorID = 102;
-
-        addDecoObj(config.lineDetailID, pos, slopeDeg, hypScale, 0.85f, 2, ZLayer::T1, 10, 102, true);
-        addDirectionalGlow(pos, ux, uy, 12.f, hypScale * 1.05f, 1.2f, 104, 18);
-        decoratedCount++;
-    }
-
-    for (size_t idx = 0; idx < decoOutlines.size(); ++idx) {
-        auto* dec = decoOutlines[idx];
-        applyLayering(dec, config.baseEditorLayer + 2, ZLayer::T1, 10, !config.useGlow);
-        if (dec->m_baseColor) dec->m_baseColor->m_colorID = 102;
-        if (dec->m_detailColor) dec->m_detailColor->m_colorID = 103;
-        if (config.useGlow && idx % 6 == 0) {
-            addDecoObj(config.radialGlowID, dec->getPosition(), 0.f, 1.4f, 1.4f, 3, ZLayer::T1, 16, 104, false);
-        }
-        decoratedCount++;
-    }
-
-    for (size_t idx = 0; idx < hazards.size(); ++idx) {
-        auto* spike = hazards[idx];
-        auto pos = spike->getPosition();
-        auto n = rotateVec(0.f, spike->isFlipY() ? -1.f : 1.f, spike->getRotation());
-
-        applyLayering(spike, config.baseEditorLayer + 2, ZLayer::T1, 8, !config.useGlow);
-        if (spike->m_baseColor) spike->m_baseColor->m_colorID = 101;
-        if (spike->m_detailColor) spike->m_detailColor->m_colorID = 102;
-        addDirectionalGlow(pos, n.x, n.y, 4.f, 1.0f, 1.2f, 104, 6);
-        decoratedCount++;
-    }
-
-    if (decoratedCount > 0) {
-        placeOrderedTriggers(editor, minX, maxX, maxY, config, createdObjs);
-        editor->updateOptions();
-        ui->updateButtons();
-    }
-
-    return decoratedCount;
-}
-
-int DecoratorEngine::exportTemplateToClipboard(EditorUI* ui) {
-    auto* editor = LevelEditorLayer::get();
-    if (!ui || !editor) return 0;
-
-    CCArray* targets = ui->getSelectedObjects();
-    if (!targets || targets->count() == 0) return 0;
-
-    std::vector<GameObject*> decoObjs;
-    std::set<int> usedColorIDs = { 1000, 1001 };
-    std::map<int, int> idCounts;
-    std::map<int, std::map<int, int>> sectionIds;
-    float sumX = 0.f, sumY = 0.f;
-
-    for (auto* obj : CCArrayExt<GameObject*>(targets)) {
-        if (!obj || obj->m_objectType != GameObjectType::Decoration) continue;
-        decoObjs.push_back(obj);
-        auto pos = obj->getPosition();
-        sumX += pos.x;
-        sumY += pos.y;
-        idCounts[obj->m_objectID]++;
-
-        int sec = std::max(0, static_cast<int>(std::floor(pos.x / 1800.f)));
-        sectionIds[sec][obj->m_objectID]++;
-
-        if (obj->m_baseColor) usedColorIDs.insert(obj->m_baseColor->m_colorID);
-        if (obj->m_detailColor) usedColorIDs.insert(obj->m_detailColor->m_colorID);
-    }
-
-    if (decoObjs.empty()) return 0;
-
-    float centerX = sumX / static_cast<float>(decoObjs.size());
-    float centerY = sumY / static_cast<float>(decoObjs.size());
-
-    std::string out = "=== PLANTILLA GD 2.2091 ===\n";
-    out += fmt::format("NIVEL: {}\n", editor->m_level ? std::string(editor->m_level->m_levelName) : "SinNombre");
-    out += fmt::format("TOTAL_DECO: {}\n", decoObjs.size());
-    out += fmt::format("SECCIONES_DETECTADAS: {}\n", sectionIds.size());
-
-    for (auto const& [sec, ids] : sectionIds) {
-        out += fmt::format("  Parte {}: {} tipos de objetos\n", sec + 1, ids.size());
-    }
-
-    out += "IDS_UNICOS: ";
-    for (auto const& [id, count] : idCounts) {
-        out += fmt::format("{}({}), ", id, count);
-    }
-    out += "\nCOLORES:\n";
-    if (editor->m_levelSettings && editor->m_levelSettings->m_effectManager) {
-        auto* em = editor->m_levelSettings->m_effectManager;
-        for (int cid : usedColorIDs) {
-            if (auto* ca = em->getColorAction(cid)) {
-                out += fmt::format(
-                    "  C{}: rgb({},{},{}) blend={} op={:.2f}\n",
-                    cid, ca->m_fromColor.r, ca->m_fromColor.g, ca->m_fromColor.b,
-                    ca->m_blending ? 1 : 0, ca->m_fromOpacity
-                );
-            }
-        }
-    }
-
-    out += "OBJETOS (id,dx,dy,rot,sx,sy,fx,fy,zl,zo,c1,c2,noglow):\n";
-    size_t limit = std::min<size_t>(decoObjs.size(), 250);
-    for (size_t i = 0; i < limit; ++i) {
-        auto* obj = decoObjs[i];
-        auto pos = obj->getPosition();
-        int c1 = obj->m_baseColor ? obj->m_baseColor->m_colorID : 0;
-        int c2 = obj->m_detailColor ? obj->m_detailColor->m_colorID : 0;
-        out += fmt::format(
-            "{},{:.1f},{:.1f},{:.1f},{:.2f},{:.2f},{},{},{},{},{},{},{}\n",
-            obj->m_objectID,
-            pos.x - centerX,
-            pos.y - centerY,
-            obj->getRotation(),
-            obj->getScaleX(),
-            obj->getScaleY(),
-            obj->isFlipX() ? 1 : 0,
-            obj->isFlipY() ? 1 : 0,
-            static_cast<int>(obj->m_zLayer),
-            obj->m_zOrder,
-            c1, c2,
-            obj->m_hasNoGlow ? 1 : 0
-        );
-    }
-    out += "=== FIN PLANTILLA ===\n\n";
-
-    geode::utils::clipboard::write(out);
-    return static_cast<int>(decoObjs.size());
-}
