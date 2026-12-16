@@ -51,7 +51,7 @@ std::vector<StyleConfig> const& getAllStylePresets() {
         { 46, "Acu",                 false, true, false, true, 1, {24,20,38},   {255,130,180}, {130,230,255}, {18,14,30} },
         { 47, "XO",                  false, true, false, false,1, {22,22,24},   {230,230,230}, {255,255,255}, {14,14,16} },
         { 48, "Ultra Violence",      true,  true, false, true, 1, {26,8,18},    {255,50,140},  {140,80,255},  {16,4,12} },
-        { 49, "Cyber Neon (Ref)",    true,  true, false, true, 1, {20,8,28},    {255,55,140},  {255,210,70},  {12,4,18} }
+        { 49, "Dead Code",           true,  true, false, true, 1, {20,8,28},    {255,55,140},  {255,210,70},  {12,4,18} }
     };
     return presets;
 }
