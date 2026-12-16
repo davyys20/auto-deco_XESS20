@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <unordered_set>
 #include <utility>
 
 using namespace geode::prelude;
@@ -26,7 +27,6 @@ static void setupColorChannel(LevelEditorLayer* editor, int channelID, ccColor3B
     }
 }
 
-// Garantiza que NUNCA se coloque un objeto con hitbox (orbes, dash, portales, sólidos)
 static GameObject* createSafeDeco(LevelEditorLayer* editor, int objID, CCPoint pos) {
     auto* obj = editor->createObject(objID, pos, false);
     if (!obj) return nullptr;
@@ -58,7 +58,7 @@ void DecoratorEngine::placeOrderedTriggers(
     float baseY = maxY + 150.f;
     int triggerLayer = config.baseEditorLayer + 5;
 
-    // Canal 1000: Fondo (BG)
+    // 1000: Fondo (BG)
     if (auto* bg = static_cast<EffectGameObject*>(editor->createObject(899, { triggerX, baseY }, false))) {
         bg->m_triggerTargetColor = config.bgColor;
         bg->m_targetGroupID = 1000;
@@ -67,7 +67,7 @@ void DecoratorEngine::placeOrderedTriggers(
         createdObjs->addObject(bg);
     }
 
-    // Canal 101: Base oscura de bloques
+    // 101: Base oscura
     if (auto* col1 = static_cast<EffectGameObject*>(editor->createObject(899, { triggerX, baseY + 30.f }, false))) {
         col1->m_triggerTargetColor = config.primaryColor;
         col1->m_targetGroupID = 101;
@@ -76,7 +76,7 @@ void DecoratorEngine::placeOrderedTriggers(
         createdObjs->addObject(col1);
     }
 
-    // Canal 102: Bordes neón y detalles
+    // 102: Bordes neón y detalles
     if (auto* col2 = static_cast<EffectGameObject*>(editor->createObject(899, { triggerX, baseY + 60.f }, false))) {
         col2->m_triggerTargetColor = config.secondaryColor;
         col2->m_targetGroupID = 102;
@@ -85,7 +85,7 @@ void DecoratorEngine::placeOrderedTriggers(
         createdObjs->addObject(col2);
     }
 
-    // Canal 103: Glow con Pulse Trigger al ritmo
+    // 103: Glow con Pulse Trigger
     if (config.useGlow) {
         if (auto* pulse = static_cast<EffectGameObject*>(editor->createObject(1006, { triggerX + 30.f, baseY + 90.f }, false))) {
             pulse->m_triggerTargetColor = config.glowColor;
@@ -106,21 +106,26 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
     CCArray* targets = config.decorateWholeLevel ? editor->m_objects : ui->getSelectedObjects();
     if (!targets || targets->count() == 0) return 0;
 
+    // Canales de color en tiempo real en el editor
     setupColorChannel(editor, 1000, config.bgColor, false, 1.f);
     setupColorChannel(editor, 101, config.primaryColor, false, 1.f);
     setupColorChannel(editor, 102, config.secondaryColor, false, 1.f);
-    setupColorChannel(editor, 103, config.glowColor, true, 0.45f);
+    setupColorChannel(editor, 103, config.glowColor, true, 0.55f); // Glow fuerte con Blending
+    setupColorChannel(editor, 104, config.glowColor, true, 0.18f); // Neblina/Atmósfera suave
 
     std::set<std::pair<int, int>> solidGrid;
     std::vector<GameObject*> solidBlocks;
+    std::vector<GameObject*> slopes;
     std::vector<GameObject*> hazards;
+    std::vector<GameObject*> decoOutlines;
+    std::unordered_set<GameObject*> newlyCreatedSet;
 
     float minX = std::numeric_limits<float>::max();
     float maxX = std::numeric_limits<float>::lowest();
     float maxY = std::numeric_limits<float>::lowest();
 
     for (auto* obj : CCArrayExt<GameObject*>(targets)) {
-        if (!obj || obj->m_isDecoration) continue;
+        if (!obj) continue;
         auto pos = obj->getPosition();
         minX = std::min(minX, pos.x);
         maxX = std::max(maxX, pos.x);
@@ -133,16 +138,34 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
                 solidGrid.insert({ gx, gy });
             }
             solidBlocks.push_back(obj);
+        } else if (obj->m_objectType == GameObjectType::Slope) {
+            slopes.push_back(obj);
         } else if (obj->m_objectType == GameObjectType::Hazard) {
             hazards.push_back(obj);
+        } else if (obj->m_objectType == GameObjectType::Decoration) {
+            decoOutlines.push_back(obj);
         }
     }
 
-    if (solidBlocks.empty() && hazards.empty()) return 0;
+    if (solidBlocks.empty() && slopes.empty() && hazards.empty() && decoOutlines.empty()) return 0;
 
     auto* createdObjs = CCArray::create();
     int decoratedCount = 0;
 
+    auto addLine = [&](CCPoint center, float rot, float localDx, float localDy, float localRot, float scaleX, float scaleY, int colorID, int zOrd) {
+        auto off = rotateOffset(localDx, localDy, rot);
+        if (auto* line = createSafeDeco(editor, 211, { center.x + off.x, center.y + off.y })) {
+            line->setRotation(rot + localRot);
+            line->setScaleX(scaleX);
+            line->setScaleY(scaleY);
+            applyLayering(line, config.baseEditorLayer + 2, ZLayer::T1, zOrd, true);
+            if (line->m_baseColor) line->m_baseColor->m_colorID = colorID;
+            createdObjs->addObject(line);
+            decoratedCount++;
+        }
+    };
+
+    // --- 1. BLOQUES SÓLIDOS (DISEÑO MULTI-CAPA TIPO GRIEF / KOCMOC) ---
     for (size_t idx = 0; idx < solidBlocks.size(); ++idx) {
         auto* obj = solidBlocks[idx];
         auto pos = obj->getPosition();
@@ -151,14 +174,13 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         int gx = static_cast<int>(std::round(pos.x / 30.f));
         int gy = static_cast<int>(std::round(pos.y / 30.f));
 
-        // 1. Base oscura en el bloque
         applyLayering(obj, config.baseEditorLayer, ZLayer::B1, -5, !config.useGlow);
         if (obj->m_baseColor) obj->m_baseColor->m_colorID = 101;
         if (obj->m_detailColor) obj->m_detailColor->m_colorID = 102;
 
-        // 2. Relieve 3D rotado acorde al bloque
+        // Relieve 3D atrás
         if (config.use3DBevel) {
-            auto off = rotateOffset(4.f, -4.f, rot);
+            auto off = rotateOffset(5.f, -5.f, rot);
             if (auto* bevel = createSafeDeco(editor, 211, { pos.x + off.x, pos.y + off.y })) {
                 bevel->setRotation(rot);
                 applyLayering(bevel, config.baseEditorLayer, ZLayer::B2, -12, true);
@@ -168,29 +190,47 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
             }
         }
 
-        // 3. Detalle interno tecnológico (cuadrícula y barra diagonal sin tapar el bloque)
-        if (auto* innerDot = createSafeDeco(editor, 211, pos)) {
-            innerDot->setRotation(rot + ((idx % 2 == 0) ? 45.f : 0.f));
-            innerDot->setScale(0.22f);
-            applyLayering(innerDot, config.baseEditorLayer + 1, ZLayer::B1, 2, true);
-            if (innerDot->m_baseColor) innerDot->m_baseColor->m_colorID = (idx % 3 == 0) ? 103 : 102;
-            createdObjs->addObject(innerDot);
-            decoratedCount++;
-        }
+        // Patrones internos variados (marco + núcleo, runas en X, pilares, corte diagonal)
+        int pattern = static_cast<int>(idx % 4);
+        if (pattern == 0) {
+            // Marco interior fino + núcleo brillante en el centro
+            addLine(pos, rot, 0.f, 9.f, 0.f, 0.65f, 0.06f, 102, 4);
+            addLine(pos, rot, 0.f, -9.f, 0.f, 0.65f, 0.06f, 102, 4);
+            addLine(pos, rot, -9.f, 0.f, 90.f, 0.65f, 0.06f, 102, 4);
+            addLine(pos, rot, 9.f, 0.f, 90.f, 0.65f, 0.06f, 102, 4);
 
-        // 4. Bordes finos + Glow direccional rotado
-        auto addEdge = [&](float localDx, float localDy, float localRot) {
-            auto off = rotateOffset(localDx, localDy, rot);
-            if (auto* edge = createSafeDeco(editor, 211, { pos.x + off.x, pos.y + off.y })) {
-                edge->setRotation(rot + localRot);
-                edge->setScaleX(1.0f);
-                edge->setScaleY(0.08f);
-                applyLayering(edge, config.baseEditorLayer + 2, ZLayer::T1, 10, true);
-                if (edge->m_baseColor) edge->m_baseColor->m_colorID = 102;
-                createdObjs->addObject(edge);
+            if (auto* core = createSafeDeco(editor, 211, pos)) {
+                core->setRotation(rot);
+                core->setScale(0.32f);
+                applyLayering(core, config.baseEditorLayer + 1, ZLayer::B1, 5, false);
+                if (core->m_baseColor) core->m_baseColor->m_colorID = 103;
+                createdObjs->addObject(core);
                 decoratedCount++;
             }
+        } else if (pattern == 1) {
+            // Runa / X cruzada brillante
+            addLine(pos, rot, 0.f, 0.f, 45.f, 0.72f, 0.07f, 102, 3);
+            addLine(pos, rot, 0.f, 0.f, -45.f, 0.72f, 0.07f, 102, 3);
+        } else if (pattern == 2) {
+            // Pilares verticales internos
+            addLine(pos, rot, -6.f, 0.f, 90.f, 0.75f, 0.08f, 102, 3);
+            addLine(pos, rot, 6.f, 0.f, 90.f, 0.75f, 0.08f, 102, 3);
+        } else {
+            // Corte diagonal + punto central
+            addLine(pos, rot, 0.f, 0.f, 45.f, 0.8f, 0.06f, 102, 3);
+            if (auto* dot = createSafeDeco(editor, 211, pos)) {
+                dot->setRotation(rot + 45.f);
+                dot->setScale(0.20f);
+                applyLayering(dot, config.baseEditorLayer + 1, ZLayer::B1, 4, true);
+                if (dot->m_baseColor) dot->m_baseColor->m_colorID = 103;
+                createdObjs->addObject(dot);
+                decoratedCount++;
+            }
+        }
 
+        // Bordes exteriores + Glow direccional
+        auto addEdge = [&](float localDx, float localDy, float localRot) {
+            addLine(pos, rot, localDx, localDy, localRot, 1.0f, 0.08f, 102, 10);
             if (config.useGlow) {
                 auto gOff = rotateOffset(localDx * 1.15f, localDy * 1.15f, rot);
                 if (auto* glow = createSafeDeco(editor, 503, { pos.x + gOff.x, pos.y + gOff.y })) {
@@ -208,25 +248,87 @@ int DecoratorEngine::decorate(EditorUI* ui, StyleConfig const& config) {
         if (!isAligned || !solidGrid.count({ gx - 1, gy })) addEdge(-14.f, 0.f, -90.f);
         if (!isAligned || !solidGrid.count({ gx + 1, gy })) addEdge(14.f, 0.f, 90.f);
 
-        // 5. Partículas aéreas sutiles (estrellas/rombos sin hitbox)
-        if (idx % 4 == 0 && (!isAligned || !solidGrid.count({ gx, gy + 1 }))) {
-            auto airOff = rotateOffset(0.f, 45.f, rot);
-            if (auto* star = createSafeDeco(editor, 211, { pos.x + airOff.x, pos.y + airOff.y })) {
-                star->setRotation(45.f);
-                star->setScale(0.14f);
-                applyLayering(star, config.baseEditorLayer + 3, ZLayer::T1, 15, !config.useGlow);
-                if (star->m_baseColor) star->m_baseColor->m_colorID = config.useGlow ? 103 : 102;
-                createdObjs->addObject(star);
+        // Atmósfera / Bloom envolvente cada 3 bloques
+        if (config.useGlow && idx % 3 == 0) {
+            if (auto* haze = createSafeDeco(editor, 503, pos)) {
+                haze->setScale(2.5f);
+                haze->setRotation(rot + 45.f);
+                applyLayering(haze, config.baseEditorLayer + 4, ZLayer::T1, 25, false);
+                if (haze->m_baseColor) haze->m_baseColor->m_colorID = 104;
+                createdObjs->addObject(haze);
                 decoratedCount++;
             }
         }
     }
 
-    // 6. Pinchos/Hazards: coloreado acorde al estilo sin taparlos
-    for (auto* spike : hazards) {
+    // --- 2. RAMPAS (SLOPES) Y ESTRUCTURAS INCLINADAS ---
+    for (size_t idx = 0; idx < slopes.size(); ++idx) {
+        auto* sl = slopes[idx];
+        auto pos = sl->getPosition();
+        float rot = sl->getRotation();
+
+        applyLayering(sl, config.baseEditorLayer, ZLayer::B1, -4, !config.useGlow);
+        if (sl->m_baseColor) sl->m_baseColor->m_colorID = 101;
+        if (sl->m_detailColor) sl->m_detailColor->m_colorID = 102;
+
+        // Línea de acento diagonal dentro de la rampa + Glow suave
+        addLine(pos, rot, 0.f, 0.f, 45.f, 0.85f, 0.07f, 102, 8);
+        if (config.useGlow) {
+            if (auto* glow = createSafeDeco(editor, 503, pos)) {
+                glow->setRotation(rot + 45.f);
+                glow->setScale(1.4f);
+                applyLayering(glow, config.baseEditorLayer + 3, ZLayer::T1, 18, false);
+                if (glow->m_baseColor) glow->m_baseColor->m_colorID = (idx % 2 == 0) ? 103 : 104;
+                createdObjs->addObject(glow);
+                decoratedCount++;
+            }
+        }
+        decoratedCount++;
+    }
+
+    // --- 3. CONTORNOS BLANCOS EXISTENTES EN EL LAYOUT (DECORATION) ---
+    for (size_t idx = 0; idx < decoOutlines.size(); ++idx) {
+        auto* dec = decoOutlines[idx];
+        auto pos = dec->getPosition();
+        float rot = dec->getRotation();
+
+        // Colorea las líneas blancas del layout con el color secundario del estilo
+        applyLayering(dec, config.baseEditorLayer + 2, ZLayer::T1, 10, !config.useGlow);
+        if (dec->m_baseColor) dec->m_baseColor->m_colorID = 102;
+        if (dec->m_detailColor) dec->m_detailColor->m_colorID = 103;
+
+        if (config.useGlow && idx % 2 == 0) {
+            if (auto* glow = createSafeDeco(editor, 503, pos)) {
+                glow->setRotation(rot);
+                glow->setScale(1.2f);
+                applyLayering(glow, config.baseEditorLayer + 3, ZLayer::T1, 16, false);
+                if (glow->m_baseColor) glow->m_baseColor->m_colorID = 104;
+                createdObjs->addObject(glow);
+                decoratedCount++;
+            }
+        }
+        decoratedCount++;
+    }
+
+    // --- 4. PINCHOS Y SIERRAS (HAZARDS) ---
+    for (size_t idx = 0; idx < hazards.size(); ++idx) {
+        auto* spike = hazards[idx];
+        auto pos = spike->getPosition();
+
         applyLayering(spike, config.baseEditorLayer + 2, ZLayer::T1, 8, !config.useGlow);
         if (spike->m_baseColor) spike->m_baseColor->m_colorID = 101;
         if (spike->m_detailColor) spike->m_detailColor->m_colorID = 102;
+
+        if (config.useGlow) {
+            if (auto* aura = createSafeDeco(editor, 503, pos)) {
+                aura->setScale(1.35f);
+                aura->setRotation(spike->getRotation());
+                applyLayering(aura, config.baseEditorLayer + 3, ZLayer::T1, 6, false);
+                if (aura->m_baseColor) aura->m_baseColor->m_colorID = 104;
+                createdObjs->addObject(aura);
+                decoratedCount++;
+            }
+        }
         decoratedCount++;
     }
 
